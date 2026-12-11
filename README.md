@@ -5,7 +5,7 @@
 
 [![GitHub](https://img.shields.io/badge/GitHub-ohara--lab--su%2Fgrpc_frame-181717?logo=github)](https://github.com/ohara-lab-su/grpc_frame/)
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/en/)
-[![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.en.html
+[![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.en.html)
 
 gRPC Frame is a communication framework for remotely accessing Python control classes over gRPC.
 
@@ -29,6 +29,17 @@ It is intended for device control, experimental instruments, measurement servers
 - Synchronous clients and an asynchronous wrapper
 - A DeviceProxy registry for constructing clients by device class name
 - RPC construction through the low-level gRPC API without depending on generated protobuf stubs
+
+## Installation
+
+Run these commands in the Python environment that will run the server or client.
+
+```sh
+python -m pip install --upgrade --no-binary=grpc-frame --no-cache-dir --verbose grpc-frame
+python -c "from grpc_frame.grpc_server import create_grpc_server"
+```
+
+Starting with v0.5.21, PyPI releases provide a source distribution (sdist). During installation, `pip` generates the Python modules from `ctrl.proto` and `events.proto` on the target computer. `--no-binary=grpc-frame` selects a source distribution for this package, and `--no-cache-dir` prevents reuse of a cached build. With `--verbose`, the log shows which files are processed, where they are written, and whether generation reports `OK` or `FAILED`. Add `--force-reinstall` to rebuild a version that is already installed.
 
 ---
 

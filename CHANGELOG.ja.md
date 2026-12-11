@@ -1,12 +1,19 @@
-# README
+# CHANGELOG
 
-[![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/index.html)
-[![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/index.html)
+[![en](https://img.shields.io/badge/lang-en-red.svg)](CHANGELOG.md)
+[![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](CHANGELOG.ja.md)
 
 [![GitHub](https://img.shields.io/badge/GitHub-ohara--lab--su%2Fgrpc_frame-181717?logo=github)](https://github.com/ohara-lab-su/grpc_frame/)
-[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/)
+[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/ja/)
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
 
+
+## v0.5.21
+
+- PyPI にはソース配布（sdist）のみを公開し、インストール先で `ctrl` と `events` の protobuf モジュールを生成するように変更。
+- Python のバージョン別に `grpcio-tools` を固定し、対応する `grpcio` と `protobuf` を実行時の依存関係に指定。
+- 配布前に sdist からのインストールとサーバーモジュールの読み込みを検証。GitHub Pages の API リファレンスもローカルビルドでインストールしたパッケージを参照するように変更。
+- protobuf 生成時に、処理中のファイル、出力先、生成結果、取得できる場合は `grpcio` の最低バージョンを表示。
 
 ## v0.5.18 - 2026-10-12
 

@@ -4,7 +4,7 @@
 [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://github.com/ohara-lab-su/grpc_frame/blob/main/README.ja.md)
 
 [![GitHub](https://img.shields.io/badge/GitHub-ohara--lab--su%2Fgrpc_frame-181717?logo=github)](https://github.com/ohara-lab-su/grpc_frame/)
-[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/)
+[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/ja/)
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
 
 
@@ -42,6 +42,17 @@ Python
 -   DeviceProxy registry により機器クラス名から client を生成可能
 -   protobuf の generated Stub に依存せず、gRPC low-level API から RPC
     を構築
+
+## インストール
+
+サーバーやクライアントを実行する Python 環境で、次のコマンドを実行します。
+
+```sh
+python -m pip install --upgrade --no-binary=grpc-frame --no-cache-dir --verbose grpc-frame
+python -c "from grpc_frame.grpc_server import create_grpc_server"
+```
+
+v0.5.21 以降、PyPI ではソース配布（sdist）を提供します。`pip` はインストール先の PC で `ctrl.proto` と `events.proto` から Python モジュールを生成します。`--no-binary=grpc-frame` はこのパッケージをソース配布から選び、`--no-cache-dir` は過去のビルド結果の再利用を防ぎます。`--verbose` を付けると、生成対象、出力先、`OK` または `FAILED` を確認できます。インストール済みの同じ版を再ビルドする場合は `--force-reinstall` も付けます。
 
 ------------------------------------------------------------------------
 

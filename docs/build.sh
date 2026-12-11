@@ -13,7 +13,6 @@ if [[ ! -d "$PACKAGE_DIR" ]]; then
     exit 1
 fi
 
-export PYTHONPATH="$ROOT_DIR/src:${PYTHONPATH:-}"
 rm -rf "$STAGE_DIR" "$BUILD_DIR"
 mkdir -p "$STAGE_DIR" "$HTML_DIR"
 

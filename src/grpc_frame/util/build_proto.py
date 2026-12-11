@@ -6,8 +6,11 @@ kengo.nakada@mat.shimane-u.ac.jp
 kengo.nakada@gmail.com
 """
 
-from typing import Optional
 import os
+import sys
+from importlib import resources
+from pathlib import Path
+from typing import Optional
 
 #############
 # grpc_tools.protoc は内部で pkg_resources.resource_filename() を使う。
@@ -16,8 +19,6 @@ import os
 # from grpc_tools import protoc の時点で ModuleNotFoundError になる。
 # grpc_tools.protoc が必要としているのは resource_filename() なので、
 # pkg_resources が無い場合だけ、同名モジュールにその関数だけを用意する。
-import sys
-import importlib
 import types
 try:
     import pkg_resources
@@ -25,14 +26,11 @@ except ModuleNotFoundError:
     pkg_resources = types.ModuleType("pkg_resources")
 
     def resource_filename(package: str, resource: str) -> str:
-        return str(importlib.resources.files(package).joinpath(resource))
+        return str(resources.files(package).joinpath(resource))
 
     pkg_resources.resource_filename = resource_filename
     sys.modules["pkg_resources"] = pkg_resources
 #############
-
-from grpc_tools import protoc
-
 
 def build_proto(
     *,
@@ -61,40 +59,58 @@ def build_proto(
     if out_dir is None:
         out_dir = frame_dir
 
-    proto_file = os.path.join(proto_dir, f"{proto_name}.proto")
-    if not os.path.exists(proto_file):
-        raise FileNotFoundError(proto_file)
+    proto_file = Path(proto_dir, f"{proto_name}.proto")
+    output_dir = Path(out_dir)
+    print(f"[proto] BUILD {proto_file.absolute()} -> {output_dir.absolute()}", flush=True)
+    print(f"[proto] Python: {sys.executable}", flush=True)
 
-    cmd = [
-        "grpc_tools.protoc",
-        f"-I{proto_dir}",
-        f"--python_out={out_dir}",
-        f"--grpc_python_out={out_dir}",
-        proto_file,
-    ]
+    try:
+        if not proto_file.is_file():
+            raise FileNotFoundError(proto_file)
 
-    result = protoc.main(cmd)
-    if result != 0:
-        raise RuntimeError(f"protoc failed: {result}")
+        from grpc_tools import protoc
 
-    # --- *_pb2_grpc.py の import をフル修飾に直す ---
-    grpc_py = os.path.join(out_dir, f"{proto_name}_pb2_grpc.py")
-    if not os.path.exists(grpc_py):
-        raise FileNotFoundError(grpc_py)
+        cmd = [
+            "grpc_tools.protoc",
+            f"-I{proto_dir}",
+            f"--python_out={out_dir}",
+            f"--grpc_python_out={out_dir}",
+            str(proto_file),
+        ]
+        print(f"[proto] RUN {cmd}", flush=True)
+        result = protoc.main(cmd)
+        if result != 0:
+            raise RuntimeError(f"protoc exited with status {result}")
 
-    with open(grpc_py, "r", encoding="utf-8") as f:
-        text = f.read()
+        pb2_py = output_dir / f"{proto_name}_pb2.py"
+        if not pb2_py.is_file():
+            raise FileNotFoundError(pb2_py)
 
-    old = f"import {proto_name}_pb2 as {proto_name}__pb2"
-    new = f"from {frame_package} import {proto_name}_pb2 as {proto_name}__pb2"
+        # --- *_pb2_grpc.py の import をフル修飾に直す ---
+        grpc_py = output_dir / f"{proto_name}_pb2_grpc.py"
+        print(f"[proto] Updating imports in {grpc_py.absolute()}", flush=True)
+        generated_code = grpc_py.read_text(encoding="utf-8")
+        old = f"import {proto_name}_pb2 as {proto_name}__pb2"
+        new = f"from {frame_package} import {proto_name}_pb2 as {proto_name}__pb2"
+        if old not in generated_code:
+            raise RuntimeError(f"unexpected import line in {grpc_py}")
+        grpc_py.write_text(generated_code.replace(old, new), encoding="utf-8")
+    except Exception as error:
+        print(
+            f"[proto] FAILED {proto_file.name}: {type(error).__name__}: {error}",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise
 
-    if old not in text:
-        raise RuntimeError(f"unexpected import line in {grpc_py}")
-
-    text = text.replace(old, new)
-
-    with open(grpc_py, "w", encoding="utf-8") as f:
-        f.write(text)
+    for line in generated_code.splitlines():
+        if line.startswith("GRPC_GENERATED_VERSION = "):
+            minimum = line.partition("=")[2].strip().strip("'\"")
+            print(f"[proto] Generated stub requires grpcio >= {minimum}", flush=True)
+            break
+    print(f"[proto] OK {proto_file.name}", flush=True)
+    print(f"[proto] Generated {pb2_py.absolute()}", flush=True)
+    print(f"[proto] Generated {grpc_py.absolute()}", flush=True)
 
 
 if __name__ == "__main__":
