@@ -1,13 +1,20 @@
 # CHANGELOG
 
-[![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/index.html)
-[![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/index.html)
+[![en](https://img.shields.io/badge/lang-en-red.svg)](CHANGELOG.md)
+[![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](CHANGELOG.ja.md)
 
 [![GitHub](https://img.shields.io/badge/GitHub-ohara--lab--su%2Fgrpc_frame-181717?logo=github)](https://github.com/ohara-lab-su/grpc_frame/)
-[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/)
-[![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
+[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/en/)
+[![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.en.html)
 
 
+
+## v0.5.21
+
+- Publish only a source distribution (sdist) to PyPI so installations generate the `ctrl` and `events` protobuf modules on the target computer.
+- Pin `grpcio-tools` by Python version and declare compatible `grpcio` and `protobuf` runtime dependencies.
+- Verify installation from the sdist and import the server module before publishing. Generate the GitHub Pages API reference using the locally built and installed package.
+- Report the protobuf input, destination, build result, and minimum `grpcio` version when the generated stub declares one.
 
 ## v0.5.18 - 2026-10-12
 

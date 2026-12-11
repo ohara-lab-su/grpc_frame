@@ -14,19 +14,25 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.12"
 
       - name: Install build
         run: python -m pip install build
 
-      - name: Build package
-        run: python -m build
+      - name: Build source distribution
+        run: python -m build --sdist
+
+      - name: Verify installation from source distribution
+        run: |
+          python -m pip install --no-cache-dir --verbose dist/*.tar.gz
+          python -c "from grpc_frame.grpc_server import create_grpc_server"
 
       - name: Upload distributions
         uses: actions/upload-artifact@v4
         with:
           name: python-package-distributions
-          path: dist/
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   publish:
     needs: build

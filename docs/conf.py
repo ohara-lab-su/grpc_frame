@@ -1,10 +1,4 @@
 """Shared Sphinx configuration for the independently built English/Japanese sites."""
-from pathlib import Path
-import sys
-
-DOCS_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(DOCS_DIR.parent / "src"))
-
 project = "grpc_frame"
 root_doc = "index"
 source_suffix = {".md": "markdown", ".rst": "restructuredtext"}

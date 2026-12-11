@@ -2,6 +2,17 @@
 
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/grpc_intro.html) [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/grpc_intro.html)
 
+## Install and verify
+
+Install in each Python environment that runs the server or client. Starting with v0.5.21, `pip` uses the PyPI source distribution (sdist) to generate Python modules from `ctrl.proto` and `events.proto` on the target computer.
+
+```sh
+python -m pip install --upgrade --no-binary=grpc-frame --no-cache-dir --verbose grpc-frame
+python -c "from grpc_frame.grpc_server import create_grpc_server"
+```
+
+These options select the source distribution for `grpc-frame` and bypass the build cache. Look for `[proto] BUILD` to see the file being processed and the output directory, and `[proto] OK` or `[proto] FAILED` for the result. Add `--force-reinstall` to rebuild a version that is already installed. The second command checks that the server module can be imported.
+
 ## 1. Design and execution path
 
 `grpc_frame` exposes the public callable methods of a **server-side Python control object**, not its entire object state. The server's `dispatch_core.list_public_methods()` uses `dir()` and `inspect.getattr_static()` to avoid evaluating properties; methods beginning with `_` and `@property` values are not included in `Describe`. The client obtains names and signatures with `Describe` and installs callable dispatchers dynamically with `setattr`. Calls serialize positional/keyword arguments using `adapter`, invoke `/ctrl.Control/Call`, and deserialize the returned value. The server resolves the method on the original control object and executes it there.

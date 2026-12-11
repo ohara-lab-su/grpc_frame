@@ -2,6 +2,17 @@
 
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/grpc_intro.html) [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/grpc_intro.html)
 
+## インストールと確認
+
+サーバーとクライアントを実行するそれぞれの Python 環境でインストールします。v0.5.21 以降は PyPI のソース配布（sdist）から、インストール先で `ctrl.proto` と `events.proto` の Python モジュールを生成します。
+
+```sh
+python -m pip install --upgrade --no-binary=grpc-frame --no-cache-dir --verbose grpc-frame
+python -c "from grpc_frame.grpc_server import create_grpc_server"
+```
+
+この指定では、`pip` が `grpc-frame` のソース配布を選び、キャッシュ済みのビルド結果を使わずに生成します。出力の `[proto] BUILD` で処理中のファイルと出力先、`[proto] OK` または `[proto] FAILED` で結果を確認できます。同じ版を入れ直して生成するには `--force-reinstall` を追加します。2行目はサーバーモジュールを読み込めるか確認します。
+
 ## 1. 設計思想と呼び出し経路
 
 `grpc_frame` の基本は、**サーバー側に存在するPython制御クラスの公開メソッドをクライアントから透過的に呼び出す**ことです。サーバーの `dispatch_core.list_public_methods()` は `dir()` と `inspect.getattr_static()` を使い、`@property` を評価せず、先頭が `_` のメソッドやプロパティを `Describe` の対象から除外します。クライアントは `Describe` でメソッド名とシグネチャを取得し、`setattr` でRPCディスパッチャを動的に生成します。実行時には `adapter` が引数を変換し、`Call` RPCを介してサーバーの元の制御オブジェクトのメソッドを呼び出します。
