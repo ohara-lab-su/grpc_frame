@@ -12,6 +12,44 @@ The framework has two distinct streaming mechanisms. `GrpcClient.subscribe(topic
 
 The A&D reader sample uses `prepare_event_measurement()` to combine multiple remote calls (`stream_start`, `event_set_config`, `set_trigger_mode`, `event_arm`) and `wait_event()` to consume a single event. Those methods are application-specific conveniences, not `grpc_frame` APIs.
 
+## Subscribe to HTTP operation logs
+
+Use the same logger as the device and attach the log server before the
+FastAPI app starts. Here `run_http` represents the existing HTTP launcher.
+For HTTP alone, just call `run_http()`.
+
+```python
+from grpc_frame import LogServer
+
+logs = LogServer(host="127.0.0.1", port=50054, logger=logger)
+logs.attach(app)
+logs.start()
+try:
+    run_http()
+finally:
+    logs.stop()
+```
+
+Assign one subscription per HTTP client. Here `http` is the existing
+HTTP client and `run_operation` uses it to issue a device command.
+
+```python
+from grpc_frame import LogClient
+
+logs = LogClient(host="127.0.0.1", port=50054, logger=logger)
+http.headers.update(logs.headers)
+try:
+    logs.start_log_forwarding()
+    run_operation(http)
+finally:
+    logs.close()
+```
+
+The middleware sets the destination from `frame-log-id` for each request.
+Pausing closes the channel. Resuming reuses the header without replay.
+Records without a destination, including startup messages, stay on the server.
+The ID carries no authentication. Use plaintext only on trusted networks.
+
 ## Streaming only
 
 In this example, HTTP starts a measurement and gRPC delivers progress logs

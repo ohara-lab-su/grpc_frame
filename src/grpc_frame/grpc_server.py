@@ -591,3 +591,53 @@ def create_grpc_server(
     )
 
     return server
+
+
+class LogServer:
+    """同じプロセスの HTTP 操作ログを、呼び出した購読者に配信する。"""
+
+    def __init__(self, *, host: str, port: int, logger: Any):
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("Log port must be an integer between 1 and 65535")
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        self._address = f"{host}:{port}"
+        self._logger = logger
+        self._server = None
+
+    def attach(self, app) -> None:
+        """FastAPI の起動前に、要求ごとのログ宛先を設定する。"""
+
+        @app.middleware("http")
+        async def route_logs(request, call_next):
+            token = log_destination.set(request.headers.get("frame-log-id"))
+            try:
+                return await call_next(request)
+            finally:
+                log_destination.reset(token)
+
+    def start(self) -> None:
+        """ログ専用ポートを確保する。競合時は HTTP 起動前に失敗を返す。"""
+        if self._server is not None:
+            return
+        server = create_grpc_server(
+            logger=self._logger,
+            grpc_options=(("grpc.so_reuseport", 0),),
+        )
+        try:
+            if not server.add_insecure_port(self._address):
+                raise RuntimeError(f"Cannot bind log server at {self._address}")
+            server.start()
+        except Exception as exc:
+            server.stop(0).wait()
+            self._logger.error(f"Log server startup failed at {self._address}: {exc}")
+            raise
+        self._server = server
+        self._logger.info(f"gRPC log server listening on {self._address}")
+
+    def stop(self) -> None:
+        """購読を終了し、待受ポートを解放する。"""
+        if self._server is not None:
+            self._server.stop(0).wait()
+            self._server = None
+            self._logger.info("gRPC log server stopped")

@@ -20,7 +20,7 @@ sys.modules["events_pb2_grpc"] = _events_pb2_grpc
 # --- public API (client) ---
 from grpc_frame.grpc_client import AsyncGrpcClient
 from grpc_frame.grpc_client import SyncGrpcClient
-from grpc_frame.grpc_client import GrpcClient
+from grpc_frame.grpc_client import GrpcClient, LogClient
 
 
 # --- public API (DeviceProxy) ---
@@ -37,7 +37,7 @@ from grpc_frame.grpc_com import ComExecutionRunner
 from grpc_frame.grpc_com import ThreadSafeCtrlProxy
 
 # --- public API (server) ---
-from grpc_frame.grpc_server import _ControlServicer
+from grpc_frame.grpc_server import LogServer, _ControlServicer
 from grpc_frame.dispatch_core import *
 from grpc_frame.adapter import *
 
