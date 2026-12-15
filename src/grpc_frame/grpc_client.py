@@ -77,6 +77,8 @@ class GrpcClient:
         logger: Optional[Any] = None,
         log_level: str = None,
         grpc_options: Optional[Sequence[Tuple[str, Any]]] = None,
+        *,
+        stream_only: bool = False,
     ) -> None:
         """
         GrpcClient を初期化する。
@@ -98,6 +100,7 @@ class GrpcClient:
             timeout_sec:
                 RPC 呼び出し時のタイムアウト秒数。
                 None の場合は gRPC のデフォルト挙動に従う。
+            stream_only: 配信専用。機器メソッドを結合せず、HTTP 連携用の log_id を提供する。
             grpc_options:
                 grpc.insecure_channel に渡す option 群。
                 大きな画像 bytes を扱う場合は
@@ -163,12 +166,16 @@ class GrpcClient:
         # サーバー側メソッド名とシグネチャの対応表
         self._method_table: Dict[str, str] = {}
 
-        # サーバ起動チェック（gRPC）
-        if not self.wait_for_ready(timeout_sec=2.0):
-            raise RuntimeError(f"**Error**: gRPC server not ready: {addr}")
-
-        # サーバーからメソッド一覧を取得し、動的にバインド
-        self._bind_remote_methods()
+        # 接続失敗時にはチャネルを残さない。配信専用では機器 API を結合しない。
+        try:
+            if not self.wait_for_ready(timeout_sec=2.0):
+                raise RuntimeError(f"gRPC server not ready: {addr}")
+            if stream_only:
+                self.log_id = self._log_id
+            self._bind_remote_methods(stream_only=stream_only)
+        except Exception:
+            self._channel.close()
+            raise
 
     def wait_for_ready(self, timeout_sec: float = 2.0) -> bool:
         try:
@@ -202,7 +209,7 @@ class GrpcClient:
         except Exception:
             return False
 
-    def _bind_remote_methods(self) -> None:
+    def _bind_remote_methods(self, *, stream_only: bool = False) -> None:
         """
         サーバー側の公開メソッドを取得し、動的にバインドする。
 
@@ -215,14 +222,20 @@ class GrpcClient:
         """
         self._logger.info("[Frame:GrpcClient] Describe request")
 
-        # サーバーから公開メソッド一覧を取得
+        # 配信専用では機能確認だけに短い期限を設定し、画像転送の期限は変えない。
+        timeout = self._timeout_sec
+        if stream_only:
+            timeout = 2.0
         table, rpc = self._rpc_describe.with_call(
             ctrl_pb2.Empty(),
-            timeout=self._timeout_sec,
+            timeout=timeout,
         )
 
         # 旧サーバーにも Subscribe があるので、対応表明がある場合だけ購読する。
         self._log_supported = dict(rpc.initial_metadata()).get("frame-logs") == "1"
+
+        if stream_only:
+            return
 
         # 各メソッドについて dispatcher を生成し self に動的追加
         for m in table.methods:

@@ -38,7 +38,7 @@ from grpc_frame.event_bus import EventBus
 
 
 # 同じロガーを複数の機器・呼び出し元が共有しても、実行中の操作だけを転送する。
-_log_target = ContextVar("grpc_frame_log_target", default=None)
+log_destination = ContextVar("grpc_frame_log_destination", default=None)
 
 
 class _LogSubscription(logging.Handler):
@@ -54,7 +54,7 @@ class _LogSubscription(logging.Handler):
         self.stopped = False
 
     def emit(self, record):
-        if _log_target.get() != self.target or getattr(record, "forwarded", False):
+        if log_destination.get() != self.target or getattr(record, "forwarded", False):
             return
         try:
             data = {
@@ -235,7 +235,9 @@ class _ControlServicer(
         )
 
         # ctrl_obj が持つ public メソッドを introspection により取得
-        infos = dispatch_core.list_public_methods(self._ctrl_obj)
+        infos = []
+        if self._ctrl_obj is not None:
+            infos = dispatch_core.list_public_methods(self._ctrl_obj)
 
         # protobuf の MethodTable を構築
         table = ctrl_pb2.MethodTable()
@@ -255,7 +257,10 @@ class _ControlServicer(
         request: ctrl_pb2.DispatchRequest,
         context: grpc.ServicerContext,
     ) -> ctrl_pb2.DispatchResponse:
-        """"""
+        """配信専用サーバーでは機器メソッドの解決自体を行わない。"""
+        if self._ctrl_obj is None:
+            context.abort(grpc.StatusCode.UNIMPLEMENTED, "device control disabled")
+
         # request.method は ctrl_obj の public メソッド名
         method_name: str = str(request.method)
 
@@ -288,11 +293,11 @@ class _ControlServicer(
             )
 
             # 実メソッドを実行
-            token = _log_target.set(dict(context.invocation_metadata()).get("frame-log-id"))
+            token = log_destination.set(dict(context.invocation_metadata()).get("frame-log-id"))
             try:
                 result = target(*args, **kwargs)
             finally:
-                _log_target.reset(token)
+                log_destination.reset(token)
 
             # 戻り値を protobuf 用にシリアライズ
             result_bin: bytes = adapter.pack_result(result)
@@ -354,7 +359,7 @@ class _ControlServicer(
         # 機器のイテレータだけに配送先を渡し、通信層のログはサーバーに残す。
         operation = copy_context()
         destination = dict(context.invocation_metadata()).get("frame-log-id")
-        operation.run(_log_target.set, destination)
+        operation.run(log_destination.set, destination)
         try:
             target = getattr(self._stream_obj, method_name)
             if not callable(target):
@@ -493,8 +498,9 @@ class _EventsServicer(
 
 def create_grpc_server(
     *,
-    ctrl_obj: Any,
+    ctrl_obj: Optional[Any] = None,
     stream_obj: Optional[Any] = None,
+    forward_logs: bool = True,
     max_workers: int = 10,
     event_bus: Optional[EventBus] = None,
     logger: Optional[Any] = None,
@@ -505,7 +511,8 @@ def create_grpc_server(
     Control + Events の両サービスを載せた gRPC server を生成する。
 
     Args:
-        ctrl_obj: Control/Call のディスパッチ対象（public メソッドのみ公開）
+        ctrl_obj: 省略すると配信専用。機器操作は公開しない。
+        forward_logs: 操作ログの購読を許可する。ローカル保存には影響しない。
         stream_obj: Control/StreamCall のディスパッチ対象。None の場合は streaming 無効。
         max_workers: 同時実行ワーカー数。2 以上では通常操作用に 1 枠残す。
             ログ転送には画像用の余力を含めて 3 以上必要。
@@ -572,7 +579,7 @@ def create_grpc_server(
         sink = logger
     if hasattr(sink, "get_logger"):
         sink = sink.get_logger()
-    if log_limit > 0 and isinstance(sink, logging.Logger):
+    if forward_logs and log_limit > 0 and isinstance(sink, logging.Logger):
         ctrl_servicer._logs_available = True
         events_servicer._log_sink = sink
         events_servicer._log_slots = threading.BoundedSemaphore(log_limit)

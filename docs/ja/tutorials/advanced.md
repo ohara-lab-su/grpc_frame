@@ -2,11 +2,90 @@
 
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html) [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html)
 
+[![GitHub](https://img.shields.io/badge/GitHub-ohara--lab--su%2Fgrpc_frame-181717?logo=github)](https://github.com/ohara-lab-su/grpc_frame/)
+[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/ja/)
+[![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.html)
+
 ## イベントとストリーミング
 
 ストリームには別々の2系統があります。`GrpcClient.subscribe(topic=..., once=False, source="")` は `Events/Subscribe` により `EventBus` のイベントを受信します。サーバー側の制御クラスは `_set_event_bus(bus)` を実装すればバスを受け取れます。`image_server` の `ImageStreamGrpcService` はJPEG画像をトピックへ配信し、クライアント側で復号する例です。一方、`GrpcClient.stream_call(method_name, *args, **kwargs)` は、`stream_obj=...` を設定したサーバーの `Control/StreamCall` を使います。`stream_obj` は通常の `ctrl_obj` と異なり、`Describe` による動的バインドの対象ではありません。
 
 A&D readerの例では、`prepare_event_measurement()` が `stream_start`、`event_set_config`、`set_trigger_mode`、`event_arm` という複数のリモート操作をまとめ、`wait_event()` でイベントを待ちます。これらはA&D reader固有の便利メソッドであり、`grpc_frame` 本体のAPIではありません。
+
+## 配信専用で使う場合
+
+HTTP で測定を開始し、進捗と画像を gRPC で受け取る例です。
+機器の生成・解放は HTTP 側で行います。機器と配信サーバーには同じ
+`logger` を渡します。ログの設定例は次節にあります。
+
+### サーバーの設定
+
+| gRPC で配信するもの | `create_grpc_server` の引数 |
+| --- | --- |
+| 操作ログ | `logger=logger` |
+| 画像 | `logger=logger, stream_obj=images, forward_logs=False` |
+| 操作ログと画像 | `logger=logger, stream_obj=images` |
+
+`ctrl_obj` を省略すると、`Describe` が返す機器メソッド一覧は空になり、
+`Call` は `UNIMPLEMENTED` を返します。`StreamCall` は独立して
+`stream_obj` の公開メソッドを呼べるため、`images` には配信用のメソッドだけを持つ
+オブジェクトを渡してください。次の例では、`images.frames()` が測定済みの画像を bytes で
+順に返すとします。`frames` はアプリケーション側で定義する名前です。
+
+```python
+from grpc_frame.grpc_server import create_grpc_server
+
+server = create_grpc_server(stream_obj=images, logger=logger)
+server.add_insecure_port("127.0.0.1:50051")
+server.start()
+```
+
+この例では同じホストから接続します。HTTP サービスの終了時に
+`server.stop(grace=5).wait()` で配信を停止します。
+
+### クライアントでの受信
+
+`stream_only=True` では初期化時の `Describe` でログ転送の対応状況を確認し、
+機器メソッドの登録を省きます。この問い合わせの期限は 2 秒です。
+画像転送には `timeout_sec` が適用されます。ログを受け取る場合は、
+HTTP 要求を送る前に購読を開始します。
+
+```python
+from grpc_frame.grpc_client import GrpcClient
+
+client = GrpcClient("127.0.0.1", 50051, stream_only=True, logger=logger)
+try:
+    if not client.start_log_forwarding():
+        raise RuntimeError("Operation logs unavailable")
+    measure_over_http(log_id=client.log_id)
+    for frame in client.stream_call("frames"):
+        logger.info(f"Received image ({len(frame)} bytes)")
+finally:
+    client.close()
+```
+
+この例の `measure_over_http` は、`client.log_id` を要求に含めて測定完了を待つ
+アプリケーション側の処理です。画像だけを受け取る場合は購読と識別子の送信を省きます。
+ログだけを受け取る場合は `stream_call()` を省きます。
+
+### HTTP 要求ごとのログの宛先
+
+HTTP ハンドラーと gRPC サーバーを同じプロセスで動かします。
+HTTP 側で要求から取り出した `log_id` を機器操作の間だけ設定します。
+別の要求に宛先が引き継がれないよう、例外が発生しても元に戻します。
+
+```python
+from grpc_frame.grpc_server import log_destination
+
+token = log_destination.set(log_id)
+try:
+    device.measure()
+finally:
+    log_destination.reset(token)
+```
+
+`device.measure()` は機器側の測定メソッドの例です。HTTP で識別子を渡す方法は
+アプリケーション側で決めます。識別子は認証には使えません。
 
 ## ログの発生元と保存先
 
@@ -47,7 +126,10 @@ COM 専用スレッドには呼び出しのコンテキストを引き継ぎま�
 上限を超えるストリームは `RESOURCE_EXHAUSTED` になります。
 通常操作自体が長時間実行されている場合の応答時間は保証されません。
 
-`forward_logs=False` では購読を開きません。同期・非同期とも転送の操作は同期式です。
+`create_grpc_server(forward_logs=False)` は、そのサーバーの全クライアントへの
+操作ログ転送を無効にします。サーバー側の記録と画像配信は継続します。
+`DeviceProxy` に `forward_logs=False` を渡すと、その Proxy だけが初期購読を省きます。
+同期・非同期とも転送の操作は同期式です。
 `start_log_forwarding()` は購読中または開始成功で `True`、未対応・枠不足などでは
 `False` を返します。空きができたら再度開始できます。
 `stop_log_forwarding()` はログだけを解除します。再開時の履歴再送はありません。

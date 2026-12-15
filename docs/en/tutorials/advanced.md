@@ -2,11 +2,93 @@
 
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html) [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html)
 
+[![GitHub](https://img.shields.io/badge/GitHub-ohara--lab--su%2Fgrpc_frame-181717?logo=github)](https://github.com/ohara-lab-su/grpc_frame/)
+[![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/en/)
+[![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.en.html)
+
 ## Events and streams
 
 The framework has two distinct streaming mechanisms. `GrpcClient.subscribe(topic=..., once=False, source="")` uses `Events/Subscribe` and receives `EventBus` payloads. A control object may implement `_set_event_bus(bus)` to receive the server's bus; `ImageStreamGrpcService` illustrates publishing JPEG frames to a topic and the image client decodes frames locally. Separately, `GrpcClient.stream_call(method_name, *args, **kwargs)` calls `Control/StreamCall` against a server configured with `stream_obj=...`. `stream_obj` is distinct from `ctrl_obj`; it is not included in ordinary `Describe` dynamic binding.
 
 The A&D reader sample uses `prepare_event_measurement()` to combine multiple remote calls (`stream_start`, `event_set_config`, `set_trigger_mode`, `event_arm`) and `wait_event()` to consume a single event. Those methods are application-specific conveniences, not `grpc_frame` APIs.
+
+## Streaming only
+
+In this example, HTTP starts a measurement and gRPC delivers progress logs
+and images. The HTTP service creates and releases the device. Pass the same
+`logger` to the device and the streaming server. The next section shows
+how to configure it.
+
+### Server configuration
+
+| Data sent over gRPC | Arguments to `create_grpc_server` |
+| --- | --- |
+| Operation logs | `logger=logger` |
+| Images | `logger=logger, stream_obj=images, forward_logs=False` |
+| Operation logs and images | `logger=logger, stream_obj=images` |
+
+When you omit `ctrl_obj`, `Describe` returns an empty device method list
+and `Call` returns `UNIMPLEMENTED`. Since `StreamCall` can still invoke
+public methods on `stream_obj`, expose only the intended stream producers
+on `images`. Here the application defines `images.frames()` to yield
+each image from the completed measurement as bytes.
+
+```python
+from grpc_frame.grpc_server import create_grpc_server
+
+server = create_grpc_server(stream_obj=images, logger=logger)
+server.add_insecure_port("127.0.0.1:50051")
+server.start()
+```
+
+This example accepts local connections. When the HTTP service shuts down,
+call `server.stop(grace=5).wait()` to stop streaming.
+
+### Receiving data on the client
+
+With `stream_only=True`, the initial `Describe` checks log support and
+the client skips device method binding. This query has a two-second
+deadline. Image transfers still use `timeout_sec`. To receive logs,
+subscribe before sending the HTTP request.
+
+```python
+from grpc_frame.grpc_client import GrpcClient
+
+client = GrpcClient("127.0.0.1", 50051, stream_only=True, logger=logger)
+try:
+    if not client.start_log_forwarding():
+        raise RuntimeError("Operation logs unavailable")
+    measure_over_http(log_id=client.log_id)
+    for frame in client.stream_call("frames"):
+        logger.info(f"Received image ({len(frame)} bytes)")
+finally:
+    client.close()
+```
+
+The application supplies `measure_over_http` to send `client.log_id` with
+the request and wait for the measurement to finish. For images alone,
+skip the subscription and omit the identifier. For logs alone, skip
+`stream_call()`.
+
+### Routing logs per HTTP request
+
+Run the HTTP handler and gRPC server in the same process. Extract `log_id`
+from the HTTP request and set it for the duration of the device operation.
+Restore the previous destination even if the operation raises an exception.
+
+```python
+from grpc_frame.grpc_server import log_destination
+
+token = log_destination.set(log_id)
+try:
+    device.measure()
+finally:
+    log_destination.reset(token)
+```
+
+Here `device.measure()` represents the device's measurement method.
+The application decides how to carry the identifier over HTTP. The
+identifier provides no authentication.
 
 ## Log origin and storage
 
@@ -48,7 +130,11 @@ One worker still permits a single stream. Two or fewer disable log forwarding.
 Excess streams return `RESOURCE_EXHAUSTED`. Long ordinary calls may still
 delay other calls.
 
-Set `forward_logs=False` to skip subscription. Both client types use
+`create_grpc_server(forward_logs=False)` disables operation log forwarding
+for every client. Local logging and image transfers continue.
+Passing `forward_logs=False` to `DeviceProxy` skips the initial subscription
+for that proxy only.
+Both client types use
 synchronous forwarding controls. `start_log_forwarding()` returns `True`
 when active or successfully started and `False` when unsupported or full.
 Retry when capacity becomes available. `stop_log_forwarding()` cancels only
