@@ -8,6 +8,17 @@
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
 
 
+## v0.6.0
+
+- `DeviceProxy` が呼び出した機器操作の進捗とエラーを実行中に受信します。
+  `logger` と独立した `forward_logs` は既定で有効です。旧サーバーでは購読を省略します。
+- `stop_log_forwarding()` と `start_log_forwarding()` で機器ごとに購読を切り替えます。
+  画像転送とサーバー側の保存は継続します。
+- 長時間の購読と画像転送が通常操作用のワーカーを占有しないよう同時数を制限し、
+  イベント待機中の切断時にも購読を解除します。
+- 同期・非同期クライアントの `grpc_options` をチャネルに反映し、
+  フレームの定型呼び出しログから引数値を除きました。
+
 ## v0.5.21
 
 - PyPI にはソース配布（sdist）のみを公開し、インストール先で `ctrl` と `events` の protobuf モジュールを生成するように変更。

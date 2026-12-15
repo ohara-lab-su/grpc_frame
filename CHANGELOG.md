@@ -9,6 +9,18 @@
 
 
 
+## v0.6.0
+
+- Receive progress and errors for your own device operations through
+  `DeviceProxy`. Forwarding defaults to on independently of `logger`.
+  Clients skip the subscription on older servers.
+- Use `stop_log_forwarding()` and `start_log_forwarding()` per proxy while
+  image transfers and server logging continue.
+- Limit concurrent streams to leave room for ordinary calls and release
+  idle event subscriptions on disconnect.
+- Pass `grpc_options` through both client variants and omit argument values
+  from routine frame call logs.
+
 ## v0.5.21
 
 - Publish only a source distribution (sdist) to PyPI so installations generate the `ctrl` and `events` protobuf modules on the target computer.

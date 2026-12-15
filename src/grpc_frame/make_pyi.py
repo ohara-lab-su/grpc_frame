@@ -240,8 +240,12 @@ def generate_client_pyi(
         seen.add(m.name)
         merged.append(m)
 
-    # 2) 継承元（GrpcClient）
+    # 2) 実行時に機器側へ結合される同名の操作は機器側の署名を優先する。
+    ctrl_names = {method.name for method in ctrl_methods}
     for m in base_methods:
+        if m.name in {"start_log_forwarding", "stop_log_forwarding"}:
+            if m.name in ctrl_names:
+                continue
         if m.name.startswith("_"):
             continue
         if m.name in seen:
