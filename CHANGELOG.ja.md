@@ -8,6 +8,17 @@
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
 
 
+## v0.6.1
+
+- HTTP などで機器を制御する場合、`create_grpc_server()` の `ctrl_obj` を省略して、
+  gRPC を操作ログや画像の配信専用にできます。従来の機器制御の設定も引き続き使えます。
+- サーバーの `forward_logs=False` で、ローカルの記録を続けながら全クライアントへの
+  操作ログ転送を停止できます。
+- `GrpcClient` に `stream_only=True` を追加しました。機器メソッドの登録を省き、
+  HTTP 要求の処理中にも `log_id` と `log_destination` でログの宛先を指定できます。
+- 接続待ちや初期化時の `Describe`、メソッドの登録に失敗した場合に、
+  クライアントがチャネルを閉じるようにしました。
+
 ## v0.6.0
 
 - `DeviceProxy` が呼び出した機器操作の進捗とエラーを実行中に受信します。

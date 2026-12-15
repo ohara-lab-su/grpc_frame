@@ -311,6 +311,18 @@ The current implementation is **not** a native asynchronous RPC client using `gr
 
 ---
 
+## Separating device control from streaming
+
+For gRPC control, continue passing `ctrl_obj=device` to `create_grpc_server`
+and calling device methods through `DeviceProxy`.
+
+If you already start measurements over HTTP, you can keep that interface
+and use gRPC for operation logs, images or both. Omit `ctrl_obj` on the
+server and pass `stream_only=True` to `GrpcClient` on the receiving end.
+See [stream configuration and HTTP log routing][streams].
+
+[streams]: https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html
+
 ## DeviceProxy
 
 `device_proxy.py` provides a registry that associates device class names with client classes and constructs client instances by name.

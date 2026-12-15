@@ -9,6 +9,18 @@
 
 
 
+## v0.6.1
+
+- Omit `ctrl_obj` from `create_grpc_server()` to stream logs or images while
+  HTTP or another service controls the device. Existing gRPC control
+  configurations continue to work.
+- Set `forward_logs=False` on the server to disable operation log forwarding
+  for all clients while keeping local logs.
+- Use `stream_only=True` on `GrpcClient` to skip device method binding.
+  HTTP handlers can route operation logs using `log_id` and `log_destination`.
+- The client now closes its channel if the readiness check, initial
+  `Describe` call or method binding fails.
+
 ## v0.6.0
 
 - Receive progress and errors for your own device operations through
