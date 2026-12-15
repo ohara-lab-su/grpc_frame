@@ -9,36 +9,71 @@
 
 
 
-## v0.7.0
+## v0.6.3
 
-- `LogServer.attach(app)` associates FastAPI requests with subscriptions.
-  Launch and stop log delivery independently while keeping control on HTTP.
-- `LogClient` closes its channel on pause and reuses the HTTP header on
-  resume. Server file logging continues regardless of subscriptions.
+### Document how to use operation log forwarding
+
+The [README](README.md) follows a call from the user's perspective with
+gRPC control and with HTTP control. The [operating guide](docs/en/tutorials/advanced.md)
+covers subscription lifetime, capacity, delivery limits and an example
+using `ese774_frame` and UR. This documentation release retains the v0.6.2
+wire protocol and public API.
+
+## v0.6.2
+
+### Associate HTTP requests with the calling subscriber
+
+`LogServer.attach(app)` now sets and clears the destination for each FastAPI
+request. This automates the application code required by the v0.6.1 streaming
+configuration. The launcher starts and stops delivery in the HTTP process.
+FastAPI continues to own the device instance.
+
+- `LogClient` creates a `frame-log-id` per HTTP client. Pausing closes the
+  gRPC channel. Resuming reuses the identifier.
+- HTTP operations remain available when a client cannot reach the delivery
+  service. Server logging continues while delivery is paused.
 
 ## v0.6.1
 
-- Omit `ctrl_obj` from `create_grpc_server()` to stream logs or images while
-  HTTP or another service controls the device. Existing gRPC control
-  configurations continue to work.
-- Set `forward_logs=False` on the server to disable operation log forwarding
-  for all clients while keeping local logs.
-- Use `stream_only=True` on `GrpcClient` to skip device method binding.
-  HTTP handlers can route operation logs using `log_id` and `log_destination`.
-- The client now closes its channel if the readiness check, initial
-  `Describe` call or method binding fails.
+### Deliver logs independently of device control
+
+Existing HTTP servers can use v0.6.0 log forwarding. Omit `ctrl_obj` from
+`create_grpc_server()` to deliver logs, images or both without exposing
+device operations over gRPC.
+
+- `GrpcClient(stream_only=True, ...)` skips device method registration.
+  Associate its `log_id` with `log_destination` while the operation runs.
+- Server-side `forward_logs=False` disables delivery to all subscribers
+  while local recording and image streaming continue.
+- The client closes its channel if readiness checks, initial `Describe`
+  or method binding fail.
 
 ## v0.6.0
 
-- Receive progress and errors for your own device operations through
-  `DeviceProxy`. Forwarding defaults to on independently of `logger`.
-  Clients skip the subscription on older servers.
-- Use `stop_log_forwarding()` and `start_log_forwarding()` per proxy while
-  image transfers and server logging continue.
-- Limit concurrent streams to leave room for ordinary calls and release
-  idle event subscriptions on disconnect.
-- Pass `grpc_options` through both client variants and omit argument values
-  from routine frame call logs.
+### Bring live progress and errors to the proxy calling the device
+
+When running a device class locally, an operator can read its preparation
+and wait messages before a method returns. Previously, `DeviceProxy`
+provided the same method call but left those records on the server.
+Following a long measurement required watching the server separately.
+
+**The proxy that invoked the operation can now receive the records the
+device already emits.** Device authors need no progress API or polling
+loop. Records travel alongside the operation while arguments, results,
+exceptions and completion conditions retain their original meaning.
+
+- `Describe` advertises support. `Events/Subscribe` opens a subscription.
+  `Call` and `StreamCall` carry its identifier so that records reach the
+  caller. The dedicated COM thread also inherits the destination.
+- `DeviceProxy` defaults to `forward_logs=True`. The `logger` argument
+  selects the local output. Use `stop_log_forwarding()` and
+  `start_log_forwarding()` per proxy. Older servers skip subscription.
+  Server file logging and rotation continue independently.
+- A bounded buffer per subscriber keeps the device thread from waiting
+  for network writes. Limits on subscriptions and image streams preserve
+  capacity for ordinary calls. Disconnects release waiting event listeners.
+- Both clients apply `grpc_options` to their channels. Routine call logs
+  omit argument values.
 
 ## v0.5.21
 

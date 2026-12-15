@@ -8,19 +8,17 @@
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
 
 
-gRPC Frame は、Python の制御クラスを gRPC
-経由で遠隔利用するための通信フレームワークです。
+gRPC Frame は、既存の Python 制御クラスをサーバーに置き、クライアントから
+同名のメソッドで機器を操作するための通信フレームワークです。
 
-基本コンセプトは **透過型プロキシ**
-です。サーバー側に配置した制御クラス（`ctrl` object）の public method
-を自動的に列挙し、クライアント側へ同名の Python method
-として動的に生成します。そのため、通常の unary RPC
-を追加するたびに個別の protobuf message や RPC method
-を定義し直す必要はありません。
+基本は **透過型プロキシ** です。サーバーの制御オブジェクトが持つ公開メソッドを
+`Describe` で取得し、クライアントに動的に結合します。通常の機器操作を追加するたびに
+個別の protobuf メッセージや RPC を定義する必要はありません。
 
-機器制御、実験装置、計測サーバー、ラボオートメーションなど、「既存の
-Python
-制御クラスをネットワーク越しにほぼ同じ呼び出し方で利用したい」用途を想定しています。
+**v0.6 系では、呼び出した操作の途中経過も手元で確認できます。**
+例えば測定の終了を待つ間に、装置の準備が進んでいるのか、どの処理で待っているのかを、
+制御クラスが出すログから読み取れます。機器制御を HTTP で行うシステムにも、
+このログ転送だけを組み合わせられます。
 
 > gRPC Frame が公開するのは、制御オブジェクトの **public callable**
 > です。`property`
@@ -34,6 +32,7 @@ Python
 -   クライアント側へ remote method を動的バインド
 -   `*args` / `**kwargs` をそのまま汎用 RPC へ渡せる構成
 -   通常の unary call に加えて server-streaming の `StreamCall` を提供
+-   呼び出した Proxy ごとに進捗とエラーを転送
 -   topic ベースの event subscribe に対応
 -   JSON を優先し、JSON 化できない Python object は pickle
     へフォールバック
@@ -365,19 +364,60 @@ method を event loop の executor で実行する wrapper です。
 
 ------------------------------------------------------------------------
 
-## 機器制御と配信を分ける
+## 操作中のログを呼び出し元に届ける
 
-機器を gRPC で操作する場合は、従来どおり `create_grpc_server` に
-`ctrl_obj=device` を渡し、`DeviceProxy` から機器のメソッドを呼び出します。
+### 測定が終わるまでに何が見えるか
 
-HTTP で機器を操作し、操作中のログだけを呼び出し元で受け取る場合は、
-起動側で `LogServer` を FastAPI アプリに取り付けます。各 `LogClient` の
-`headers` をその HTTP クライアントに設定すると、購読者ごとにログが届きます。
-HTTP サーバーとログ配信の開始・終了は起動側で管理します。
+次の例では、`measure(count)` を持つ機器をサーバーで公開済みとします。
+サーバー側の制御クラスは準備や測定の進捗を、直結で使うときと同じように
+自分のロガーへ記録します。呼び出し側は一度だけ `measure(3)` を実行します。
 
-測定画像を配信する場合は `create_grpc_server` に `stream_obj` を渡します。
-配信専用なら `ctrl_obj` を省き、受信側に `GrpcClient(stream_only=True, ...)` を使います。
-[配信の設定と HTTP 要求へのログの紐付け][streams]を参照してください。
+```python
+from grpc_frame import DeviceProxy, SyncGrpcClient, register_device_proxy
+from x_logger import XLogger
+
+register_device_proxy("Detector", sync_client_cls=SyncGrpcClient)
+logger = XLogger(log_level="info", logger_name="experiment")
+detector = DeviceProxy(
+    "Detector", "127.0.0.1", 50051, async_mode=False, logger=logger,
+)
+try:
+    logger.info("Starting scan")
+    result = detector.measure(3)
+    logger.info(f"Result = {result}")
+finally:
+    detector.close()
+```
+
+`Starting scan` と `Result` は実験手順の記録です。その間、同期呼び出しで
+実験手順が待っていても、別の受信スレッドが機器の進捗やエラーを同じロガーへ渡します。
+機器が記録していない状態をフレームが推測して表示することはありません。
+
+```text
+実験手順    measure(3) ──────── 待機 ─────────→ 戻り値
+                │                               ↑
+機器側          └──→ 準備 ──→ 測定 ──→ 終了 ────┘
+                      ↓        ↓
+受信側               進捗     進捗・エラー → 実験側のロガー
+```
+
+通常の応答とログは別々に届くため、表示順は前後することがあります。
+次の工程に進む条件は機器 API の戻り値や例外、必要な完了待ちで判断します。
+後から調べる記録はサーバーで保存します。クライアントの停止や切断で
+サーバーの保存先やローテーションが変わることはありません。
+
+### 制御をどこで受け付けるか
+
+- **gRPC で制御する場合**　`create_grpc_server(ctrl_obj=device, logger=logger)` で
+  機器を公開します。v0.6.0 から `DeviceProxy` が対応サーバーを検出し、
+  同じチャネルに操作ログ専用の購読を開きます。画像配信も併用できます。
+- **既存の制御経路を維持する場合**　v0.6.1 から `ctrl_obj` を省いて配信だけを
+  起動できます。画像も必要なら `stream_obj` を指定します。ログを送るには、
+  操作の実行中にどの購読者へ送るかを指定します。
+- **FastAPI で制御し、ログを届ける場合**　v0.6.2 の `LogServer` と `LogClient` が
+  HTTP 要求と購読者の対応付けを担います。同じ機器を二重に生成する必要はありません。
+
+[動作例・配信の設定・同時接続数][streams]
 
 [streams]: https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html
 
@@ -574,16 +614,19 @@ class FileClient(SyncGrpcClient):
 より誤解の少ない設計では、`save_on_client()` のような別名のローカルメソッドを
 設ける方法もあります。`example/server_grpc/client.py` に両方の例があります。
 
-## `ese774_frame` との位置づけ
+## `ese774_frame` との連携
 
-gRPC Frame は `ese774_frame` と同様に、サーバー側の制御 object
-をクライアントから扱いやすくすることを目的としています。
+両フレームとも、機器名からクライアントを生成し、制御クラスの操作を同じ名前で呼び出せます。
+gRPC で制御するときは `Describe` で操作を取得し、`Call` で実行します。
+HTTP で制御するときは `ese774_frame` の `DeviceProxy` を使い続けます。
 
-gRPC Frame では、通常の method call に対して個別の API schema
-を作るよりも、`Describe` と汎用 dispatch による透過性を優先しています。
+例えば UR では、`turn_on_motor()` を受け付けるのは HTTP サーバーです。
+駆動電源の投入やブレーキ解除が必要な場合、各指令を出す際のログを
+gRPC で呼び出し元に届けられます。成否と失敗理由の取得は引き続き HTTP が担います。
 
-また、`device_proxy.py` では `ese774_frame.clients.device_proxy`
-と互換性を意識した entry/register API を保持しています。
+`ese774_frame` v0.7.0 の `log_client_factory` は外部の購読機能を登録する入口です。
+機器パッケージがここに `LogClient` の生成方法を登録し、起動側が `LogServer` を併設します。
+HTTP 単独の運用に gRPC は不要です。[連携手順][streams]
 
 ------------------------------------------------------------------------
 
@@ -627,13 +670,9 @@ policy を設けることを推奨します。
 
 ## 関連ドキュメント
 
-Sphinx ドキュメントでは、チュートリアルおよび API reference
-を参照できます。
-
-``` text
-api/modules
-tutorials/grpc_intro
-```
+- [入門と最小構成](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/grpc_intro.html)
+- [操作ログの転送とストリームの運用](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html)
+- [API リファレンス](https://ohara-lab-su.github.io/grpc_frame/ja/api/modules.html)
 
 リポジトリ:
 
