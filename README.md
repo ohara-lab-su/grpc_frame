@@ -316,9 +316,12 @@ The current implementation is **not** a native asynchronous RPC client using `gr
 For gRPC control, continue passing `ctrl_obj=device` to `create_grpc_server`
 and calling device methods through `DeviceProxy`.
 
-If you already start measurements over HTTP, you can keep that interface
-and use gRPC for operation logs, images or both. Omit `ctrl_obj` on the
-server and pass `stream_only=True` to `GrpcClient` on the receiving end.
+For operation logs from an HTTP device, attach a `LogServer` to the FastAPI
+app at startup. Give each HTTP client its own `LogClient.headers` so that
+only the caller receives the logs. The launcher manages both lifetimes.
+
+For measurement images, pass `stream_obj` to `create_grpc_server`. Omit
+`ctrl_obj` for streaming alone and use `GrpcClient` with `stream_only=True`.
 See [stream configuration and HTTP log routing][streams].
 
 [streams]: https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html

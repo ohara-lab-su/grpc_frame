@@ -9,6 +9,13 @@
 
 
 
+## v0.7.0
+
+- `LogServer.attach(app)` associates FastAPI requests with subscriptions.
+  Launch and stop log delivery independently while keeping control on HTTP.
+- `LogClient` closes its channel on pause and reuses the HTTP header on
+  resume. Server file logging continues regardless of subscriptions.
+
 ## v0.6.1
 
 - Omit `ctrl_obj` from `create_grpc_server()` to stream logs or images while

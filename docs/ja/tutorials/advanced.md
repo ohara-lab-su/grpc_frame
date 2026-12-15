@@ -12,6 +12,44 @@
 
 A&D readerの例では、`prepare_event_measurement()` が `stream_start`、`event_set_config`、`set_trigger_mode`、`event_arm` という複数のリモート操作をまとめ、`wait_event()` でイベントを待ちます。これらはA&D reader固有の便利メソッドであり、`grpc_frame` 本体のAPIではありません。
 
+## HTTP 操作のログだけを購読する
+
+機器操作は従来の HTTP で実行します。FastAPI アプリの起動前に、機器と同じ
+ロガーを使う `LogServer` を取り付けます。次の `run_http` は既存の HTTP 起動処理です。
+ログ転送が不要なら、従来どおり `run_http()` だけを実行します。
+
+```python
+from grpc_frame import LogServer
+
+logs = LogServer(host="127.0.0.1", port=50054, logger=logger)
+logs.attach(app)
+logs.start()
+try:
+    run_http()
+finally:
+    logs.stop()
+```
+
+各 HTTP クライアントに一つの購読を割り当てます。`http` は既存の HTTP クライアント、
+`run_operation` はそのクライアントを使う機器操作です。
+
+```python
+from grpc_frame import LogClient
+
+logs = LogClient(host="127.0.0.1", port=50054, logger=logger)
+http.headers.update(logs.headers)
+try:
+    logs.start_log_forwarding()
+    run_operation(http)
+finally:
+    logs.close()
+```
+
+ミドルウェアは要求の間だけ `frame-log-id` を転送先に設定します。
+購読を停止すると通信は閉じます。再開時は同じヘッダーを使い、過去のログは再送しません。
+サーバーの起動時など、宛先のないログはサーバー側に残ります。
+識別子には認証機能がありません。平文の通信は信頼できるネットワーク内で使います。
+
 ## 配信専用で使う場合
 
 HTTP で測定を開始し、進捗と画像を gRPC で受け取る例です。

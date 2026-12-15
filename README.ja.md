@@ -370,9 +370,13 @@ method を event loop の executor で実行する wrapper です。
 機器を gRPC で操作する場合は、従来どおり `create_grpc_server` に
 `ctrl_obj=device` を渡し、`DeviceProxy` から機器のメソッドを呼び出します。
 
-すでに HTTP で機器を操作している場合は、そのまま HTTP で測定を開始し、
-操作ログや測定画像だけを gRPC で受け取れます。サーバーでは `ctrl_obj` を省略し、
-受信側では `GrpcClient` に `stream_only=True` を指定します。
+HTTP で機器を操作し、操作中のログだけを呼び出し元で受け取る場合は、
+起動側で `LogServer` を FastAPI アプリに取り付けます。各 `LogClient` の
+`headers` をその HTTP クライアントに設定すると、購読者ごとにログが届きます。
+HTTP サーバーとログ配信の開始・終了は起動側で管理します。
+
+測定画像を配信する場合は `create_grpc_server` に `stream_obj` を渡します。
+配信専用なら `ctrl_obj` を省き、受信側に `GrpcClient(stream_only=True, ...)` を使います。
 [配信の設定と HTTP 要求へのログの紐付け][streams]を参照してください。
 
 [streams]: https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html

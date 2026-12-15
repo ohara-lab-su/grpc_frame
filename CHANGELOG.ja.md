@@ -8,6 +8,13 @@
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
 
 
+## v0.7.0
+
+- `LogServer.attach(app)` で FastAPI の要求とログ購読を結び付けられます。
+  機器制御は HTTP 側に残し、起動側から配信を独立して開始・終了できます。
+- `LogClient` は購読停止時に通信を閉じ、同じヘッダーで再開できます。
+  サーバーのファイル保存は購読に依存しません。
+
 ## v0.6.1
 
 - HTTP などで機器を制御する場合、`create_grpc_server()` の `ctrl_obj` を省略して、

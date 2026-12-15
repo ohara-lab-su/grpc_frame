@@ -79,6 +79,7 @@ class GrpcClient:
         grpc_options: Optional[Sequence[Tuple[str, Any]]] = None,
         *,
         stream_only: bool = False,
+        log_id: Optional[str] = None,
     ) -> None:
         """
         GrpcClient を初期化する。
@@ -100,6 +101,7 @@ class GrpcClient:
             timeout_sec:
                 RPC 呼び出し時のタイムアウト秒数。
                 None の場合は gRPC のデフォルト挙動に従う。
+            log_id: HTTP 購読を再開するときに引き継ぐ識別子。
             stream_only: 配信専用。機器メソッドを結合せず、HTTP 連携用の log_id を提供する。
             grpc_options:
                 grpc.insecure_channel に渡す option 群。
@@ -114,7 +116,9 @@ class GrpcClient:
         self._logger: Optional[Any] = logger
         self._timeout_sec: Optional[float] = timeout_sec
         self._log_lock = threading.Lock()
-        self._log_id = uuid.uuid4().hex
+        self._log_id = log_id
+        if self._log_id is None:
+            self._log_id = uuid.uuid4().hex
         self._log_call = None
         self._log_metadata = ()
         self._log_supported = False
@@ -168,7 +172,8 @@ class GrpcClient:
 
         # 接続失敗時にはチャネルを残さない。配信専用では機器 API を結合しない。
         try:
-            if not self.wait_for_ready(timeout_sec=2.0):
+            # 外部の購読者は待受停止中も HTTP を使えるよう、Describe で直接確認する。
+            if log_id is None and not self.wait_for_ready(timeout_sec=2.0):
                 raise RuntimeError(f"gRPC server not ready: {addr}")
             if stream_only:
                 self.log_id = self._log_id
@@ -574,3 +579,48 @@ class AsyncGrpcClient(GrpcClient):
 
         _method.__name__ = name
         return _method
+
+
+class LogClient:
+    """HTTP クライアントごとに識別子を固定し、購読中だけ通信する。"""
+
+    def __init__(self, *, host: str, port: int, logger: Any):
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        self._host = host
+        self._port = port
+        self._logger = logger
+        self.headers = {"frame-log-id": uuid.uuid4().hex}
+        self._client = None
+        self._closed = False
+
+    def start_log_forwarding(self) -> bool:
+        """購読を開始する。転送先が停止中でも HTTP の利用は継続できる。"""
+        if self._closed:
+            return False
+        try:
+            if self._client is None:
+                self._client = GrpcClient(
+                    self._host,
+                    self._port,
+                    logger=self._logger,
+                    stream_only=True,
+                    log_id=self.headers["frame-log-id"],
+                )
+            if self._client.start_log_forwarding():
+                return True
+        except (grpc.RpcError, RuntimeError) as exc:
+            self._logger.warning(f"Log forwarding unavailable: {exc}")
+        self.stop_log_forwarding()
+        return False
+
+    def stop_log_forwarding(self) -> None:
+        """購読を解除する。再開時も同じ HTTP ヘッダーを使用する。"""
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    def close(self) -> None:
+        """所有元の HTTP クライアントの終了に合わせて購読を終了する。"""
+        self._closed = True
+        self.stop_log_forwarding()
