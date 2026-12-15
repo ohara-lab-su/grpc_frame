@@ -1,4 +1,4 @@
-# Advanced behavior and implementation boundaries
+# Operation log forwarding and stream management
 
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html) [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html)
 
@@ -6,11 +6,101 @@
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/en/)
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.en.html)
 
-## Events and streams
+## Follow a single operation
 
-The framework has two distinct streaming mechanisms. `GrpcClient.subscribe(topic=..., once=False, source="")` uses `Events/Subscribe` and receives `EventBus` payloads. A control object may implement `_set_event_bus(bus)` to receive the server's bus; `ImageStreamGrpcService` illustrates publishing JPEG frames to a topic and the image client decodes frames locally. Separately, `GrpcClient.stream_call(method_name, *args, **kwargs)` calls `Control/StreamCall` against a server configured with `stream_obj=...`. `stream_obj` is distinct from `ctrl_obj`; it is not included in ordinary `Describe` dynamic binding.
+The v0.6 series lets the caller follow work in progress. Start with gRPC
+control. For HTTP control, the `LogServer` example below keeps the current
+device API in place.
 
-The A&D reader sample uses `prepare_event_measurement()` to combine multiple remote calls (`stream_start`, `event_set_config`, `set_trigger_mode`, `event_arm`) and `wait_event()` to consume a single event. Those methods are application-specific conveniences, not `grpc_frame` APIs.
+### Share the device logger on the server
+
+This hardware-free example spends half a second each on preparation and
+acquisition. It exposes the same class used locally as `device.measure(3)`.
+Run it in a writable directory.
+
+```python
+import time
+
+from grpc_frame.grpc_server import create_grpc_server
+from x_logger import XLogger
+
+
+class Detector:
+    def __init__(self, logger):
+        self._logger = logger
+
+    def measure(self, count):
+        self._logger.info(f"Preparing {count} samples")
+        time.sleep(0.5)
+        self._logger.info("Acquiring")
+        time.sleep(0.5)
+        return count
+
+
+logger = XLogger(
+    logger_name="detector",
+    log_level="info",
+    log_mode="rotate",
+    log_name="detector.log",
+    backup_count=30,
+)
+device = Detector(logger)
+server = create_grpc_server(ctrl_obj=device, logger=logger)
+port = server.add_insecure_port("127.0.0.1:50051")
+server.start()
+try:
+    logger.info(f"Listening on 127.0.0.1:{port}")
+    server.wait_for_termination()
+finally:
+    server.stop(grace=5).wait()
+```
+
+### Call from a second terminal
+
+```python
+from grpc_frame import DeviceProxy, SyncGrpcClient, register_device_proxy
+from x_logger import XLogger
+
+register_device_proxy("Detector", sync_client_cls=SyncGrpcClient)
+logger = XLogger(log_level="info", logger_name="experiment")
+detector = DeviceProxy(
+    "Detector", "127.0.0.1", 50051, async_mode=False, logger=logger,
+)
+try:
+    logger.info("Starting scan")
+    result = detector.measure(3)
+    logger.info(f"Result = {result}")
+finally:
+    detector.close()
+```
+
+Both `Preparing 3 samples` and `Acquiring` appear in `detector.log` and
+reach the client. The client writes `Starting scan` and `Result = 3` itself.
+The server's startup record, `Listening`, belongs to no caller.
+
+Connect two clients and change one to `measure(4)`. Each should see only its
+own preparation count. Set `forward_logs=False` on one `DeviceProxy` to
+suppress device progress on that terminal. Both results and server logging
+remain unchanged.
+
+### How a subscription follows the caller
+
+1. The `GrpcClient` constructed by `DeviceProxy` checks for `frame-logs=1`
+   in `Describe` response metadata. Older servers may support ordinary
+   events without advertising logs. A directly constructed `GrpcClient`
+   requires an explicit `start_log_forwarding()`.
+2. `Events/Subscribe` carries `frame-log-id`. The server attaches a handler
+   and replies with `frame-logs=ready` before the client tags its calls.
+3. The server sets this identifier in the execution context of `Call` and
+   `StreamCall`. Records enter the matching subscriber's buffer. A separate
+   worker handles network writes. Concurrent calls from one proxy share an
+   identifier, so it cannot distinguish individual calls from that proxy.
+4. A receiving thread reconstructs records for the client logger. The
+   `forwarded=True` flag prevents retransmission and `origin_host` identifies
+   the source host.
+
+A failure need not produce a matching log if the device did not record it.
+Use the operation's response to decide how to handle errors and recovery.
 
 ## Subscribe to HTTP operation logs
 
@@ -49,6 +139,34 @@ The middleware sets the destination from `frame-log-id` for each request.
 Pausing closes the channel. Resuming reuses the header without replay.
 Records without a destination, including startup messages, stay on the server.
 The ID carries no authentication. Use plaintext only on trusted networks.
+
+### Integration with ese774_frame and UR
+
+The HTTP clients in `ese774_frame` v0.7.0 accept an optional subscription.
+Register the factory once to apply headers and manage the subscription
+lifetime shown above.
+
+1. When delivery is enabled in UR's `examples/run_server.py`, the launcher
+   calls `LogServer.attach(server.app)` and `start()` before starting HTTP.
+   The example uses port 8004 for HTTP and 50054 for logs. Only
+   `FastApiServer` constructs and releases `UrCtrl`. A log port binding
+   failure prevents HTTP startup in this sequence.
+2. The device package registers a `log_client_factory` that constructs
+   `LogClient` from the HTTP host and `GRPC_PORT`. `ese774_frame` applies
+   `LogClient.headers` to both clients, including property reads. Without
+   the port setting or an importable `LogClient`, UR uses HTTP alone.
+3. If `turn_on_motor()` requires both power and brake release, the device
+   logs `powerOn()` and `brakeRelease()` immediately before issuing each
+   command. It checks the state transitions before returning the HTTP result.
+   An already ready device needs neither command. Log counts cannot establish
+   success.
+4. HTTP operations can proceed if the client cannot start subscribing.
+   `stop_log_forwarding()` closes the subscription channel. Resuming reuses
+   the identifier. Finish with `client.close()` or `await client.close()`
+   for the asynchronous HTTP client.
+
+Here gRPC delivers only logs. `ese774_frame` leaves the transport choice to
+the application. [HTTP registration and subscription contract](https://ohara-lab-su.github.io/ese774_frame/en/tutorials/ese774_intro.html)
 
 ## Streaming only
 
@@ -157,7 +275,18 @@ including the frame's dedicated COM thread. Startup messages, independent
 device threads and other proxies fall outside this scope. Use a trusted
 network. Routing identifiers do not authenticate clients.
 
+## Events and streams
+
+Log delivery uses `Events/Subscribe`. The server uses `frame-log-id`
+to select a subscriber without publishing logs to a general event topic.
+Device data such as images can take either of the following paths.
+
+`GrpcClient.subscribe(topic=..., once=False, source="")` uses `Events/Subscribe` and receives `EventBus` payloads. A control object may implement `_set_event_bus(bus)` to receive the server's bus; `ImageStreamGrpcService` illustrates publishing JPEG frames to a topic and the image client decodes frames locally. Separately, `GrpcClient.stream_call(method_name, *args, **kwargs)` calls `Control/StreamCall` against a server configured with `stream_obj=...`. `stream_obj` is distinct from `ctrl_obj`; it is not included in ordinary `Describe` dynamic binding.
+
+The A&D reader sample uses `prepare_event_measurement()` to combine multiple remote calls (`stream_start`, `event_set_config`, `set_trigger_mode`, `event_arm`) and `wait_event()` to consume a single event. Those methods are application-specific conveniences, not `grpc_frame` APIs.
+
 ## Image transfers and subscription limits
+
 
 With `max_workers=10`, up to nine image, event and log streams can run,
 including at most five log streams. Five proxies using one image stream and

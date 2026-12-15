@@ -7,11 +7,17 @@
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/en/)
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.en.html)
 
-gRPC Frame is a communication framework for remotely accessing Python control classes over gRPC.
+gRPC Frame exposes an existing Python control class on a server so that
+client applications can operate instruments through the same method names.
 
-Its central concept is a **transparent proxy**. The framework automatically discovers the public methods of a control class (`ctrl` object) hosted on the server and dynamically exposes methods with the same names on the client. Consequently, ordinary unary RPC operations do not require a separate protobuf message or RPC definition for every control method.
+Its core is a **transparent proxy**. The client discovers public methods
+through `Describe` and binds them dynamically. Adding an ordinary operation
+requires no separate protobuf message or RPC definition.
 
-It is intended for device control, experimental instruments, measurement servers, laboratory automation, and other applications that need to invoke an existing Python control class across a network using almost the same interface as a local object.
+**Since v0.6.0 the caller can also follow an operation while it runs.**
+During a measurement, the device's existing logs can show which preparation
+step has finished and what the instrument is waiting for. Systems using HTTP
+for control can also use gRPC solely for log delivery.
 
 > gRPC Frame discovers **public callables** on the control object. Properties are excluded to avoid side effects during discovery.
 
@@ -23,6 +29,7 @@ It is intended for device control, experimental instruments, measurement servers
 - Dynamic binding of remote methods on the client
 - Generic RPC dispatch of `*args` and `**kwargs`
 - Server-streaming `StreamCall` in addition to ordinary unary calls
+- Live progress and errors routed to the calling proxy
 - Topic-based event subscriptions
 - JSON-first serialization with pickle fallback for objects that cannot be encoded as JSON
 - Preservation of `bytes`, `bytearray`, and `tuple` through the JSON encoding path
@@ -311,18 +318,63 @@ The current implementation is **not** a native asynchronous RPC client using `gr
 
 ---
 
-## Separating device control from streaming
+## Follow an operation from the calling proxy
 
-For gRPC control, continue passing `ctrl_obj=device` to `create_grpc_server`
-and calling device methods through `DeviceProxy`.
+### What the caller sees during a measurement
 
-For operation logs from an HTTP device, attach a `LogServer` to the FastAPI
-app at startup. Give each HTTP client its own `LogClient.headers` so that
-only the caller receives the logs. The launcher manages both lifetimes.
+Assume the server exposes a device with `measure(count)`. The device writes
+preparation and acquisition progress to its usual logger, just as it does
+when used locally. The application calls `measure(3)` once.
 
-For measurement images, pass `stream_obj` to `create_grpc_server`. Omit
-`ctrl_obj` for streaming alone and use `GrpcClient` with `stream_only=True`.
-See [stream configuration and HTTP log routing][streams].
+```python
+from grpc_frame import DeviceProxy, SyncGrpcClient, register_device_proxy
+from x_logger import XLogger
+
+register_device_proxy("Detector", sync_client_cls=SyncGrpcClient)
+logger = XLogger(log_level="info", logger_name="experiment")
+detector = DeviceProxy(
+    "Detector", "127.0.0.1", 50051, async_mode=False, logger=logger,
+)
+try:
+    logger.info("Starting scan")
+    result = detector.measure(3)
+    logger.info(f"Result = {result}")
+finally:
+    detector.close()
+```
+
+The experiment writes `Starting scan` and `Result`. While the synchronous
+call waits, a separate receiving thread passes the device's progress and
+errors to the same client logger. The frame can only report what the
+device actually logs.
+
+```text
+Experiment    measure(3) ───────── wait ─────────────→ result
+                  │                                      ↑
+Device            └──→ prepare ──→ acquire ──→ finish ───┘
+                          ↓           ↓
+Receiver               progress    progress or error → experiment logger
+```
+
+The response and logs travel independently and may arrive out of order.
+Use the device API's result, exceptions and completion rules to advance the
+experiment. Preserve records for later analysis on the server. Pausing or
+disconnecting a client leaves server file output and rotation unchanged.
+
+### Choose where to handle device operations
+
+- **gRPC control.** Expose the device with
+  `create_grpc_server(ctrl_obj=device, logger=logger)`. Since v0.6.0,
+  `DeviceProxy` discovers support and opens a separate subscription on the
+  same channel. Image streaming can run alongside it.
+- **An existing control service.** Since v0.6.1, omit `ctrl_obj` to run
+  delivery alone. Supply `stream_obj` for images if needed. Set the log
+  destination during each operation to reach the right subscriber.
+- **FastAPI control with log delivery.** Since v0.6.2, `LogServer` and
+  `LogClient` associate HTTP requests with subscriptions. One device
+  instance serves the application.
+
+[Examples, delivery settings and concurrency limits][streams]
 
 [streams]: https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html
 
@@ -507,13 +559,21 @@ A less ambiguous design is to provide a separate local method such as `save_on_c
 
 ---
 
-## Relationship to `ese774_frame`
+## Working with `ese774_frame`
 
-Like `ese774_frame`, gRPC Frame aims to make server-side control objects straightforward to operate from client programs.
+Both registries construct clients by device name. For gRPC control, the
+client discovers methods with `Describe` and invokes them through `Call`.
+For HTTP control, keep the `DeviceProxy` from `ese774_frame`.
 
-gRPC Frame prioritizes transparency through `Describe` and generic dispatch over defining an individual API schema for each ordinary control method.
+For example, UR accepts `turn_on_motor()` over HTTP. When power or brake
+release is needed, the caller can follow each step
+on a separate gRPC log stream as the device issues the commands. The result and any subsequent
+request for the error description still travel over HTTP.
 
-`device_proxy.py` also retains entry and registration APIs designed with compatibility with `ese774_frame.clients.device_proxy` in mind.
+In `ese774_frame` v0.7.0, `log_client_factory` accepts an external
+subscription factory. The device package registers a factory for
+`LogClient` and the launcher starts `LogServer`. HTTP alone requires
+no gRPC installation. [Integration guide][streams]
 
 ---
 
@@ -545,12 +605,9 @@ Dynamic binding makes it easy to add server methods, but renaming existing metho
 
 ## Related documentation
 
-The Sphinx documentation includes tutorials and an API reference:
-
-```text
-api/modules
-tutorials/grpc_intro
-```
+- [Getting started](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/grpc_intro.html)
+- [Operation log forwarding and stream management](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html)
+- [API reference](https://ohara-lab-su.github.io/grpc_frame/en/api/modules.html)
 
 Repository: https://github.com/ohara-lab-su/grpc_frame/
 

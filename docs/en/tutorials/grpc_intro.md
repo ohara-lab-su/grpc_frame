@@ -22,7 +22,14 @@ client code → dynamically bound method → adapter → gRPC Call
   → server dispatcher → original control object → result → client
 ```
 
-This is *method-call transparency*, not a shared-memory object, a transparent filesystem, or a security boundary. The transport currently uses `grpc.insecure_channel`; deploy only on trusted networks or add appropriate transport protection.
+Since v0.6.0, `DeviceProxy` also receives progress and errors from supporting
+servers. The minimal example below uses a direct `SyncGrpcClient` subclass
+to show calls and results. See [operation log forwarding](advanced.md)
+for an example with automatic subscription.
+
+Memory and file systems remain separate. The transport uses
+`grpc.insecure_channel`. Deploy on trusted networks or add transport
+protection.
 
 ## 2. Minimal project layout
 

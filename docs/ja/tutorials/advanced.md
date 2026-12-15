@@ -1,4 +1,4 @@
-# 応用：イベント・ストリーム・非同期・制約
+# 操作ログの転送とストリームの運用
 
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html) [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html)
 
@@ -6,11 +6,100 @@
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Documentation-222222?logo=githubpages&logoColor=white)](https://ohara-lab-su.github.io/grpc_frame/ja/)
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/index.html)
 
-## イベントとストリーミング
+## 最初の一回を追う
 
-ストリームには別々の2系統があります。`GrpcClient.subscribe(topic=..., once=False, source="")` は `Events/Subscribe` により `EventBus` のイベントを受信します。サーバー側の制御クラスは `_set_event_bus(bus)` を実装すればバスを受け取れます。`image_server` の `ImageStreamGrpcService` はJPEG画像をトピックへ配信し、クライアント側で復号する例です。一方、`GrpcClient.stream_call(method_name, *args, **kwargs)` は、`stream_obj=...` を設定したサーバーの `Control/StreamCall` を使います。`stream_obj` は通常の `ctrl_obj` と異なり、`Describe` による動的バインドの対象ではありません。
+v0.6 系のログ転送では、機器のメソッドを呼び出す側で、処理の途中経過を読めます。
+まず機器制御を gRPC で行う例を試します。HTTP で制御している場合は、
+後述の `LogServer` を使うと機器の公開方法を変えずに済みます。
 
-A&D readerの例では、`prepare_event_measurement()` が `stream_start`、`event_set_config`、`set_trigger_mode`、`event_arm` という複数のリモート操作をまとめ、`wait_event()` でイベントを待ちます。これらはA&D reader固有の便利メソッドであり、`grpc_frame` 本体のAPIではありません。
+### サーバーで機器とロガーを共有する
+
+次の例は実機を使いません。準備と測定にそれぞれ 0.5 秒かかる機器を想定します。
+直結なら `device.measure(3)` と呼ぶクラスをそのまま公開します。
+書き込み可能なディレクトリで実行してください。
+
+```python
+import time
+
+from grpc_frame.grpc_server import create_grpc_server
+from x_logger import XLogger
+
+
+class Detector:
+    def __init__(self, logger):
+        self._logger = logger
+
+    def measure(self, count):
+        self._logger.info(f"Preparing {count} samples")
+        time.sleep(0.5)
+        self._logger.info("Acquiring")
+        time.sleep(0.5)
+        return count
+
+
+logger = XLogger(
+    logger_name="detector",
+    log_level="info",
+    log_mode="rotate",
+    log_name="detector.log",
+    backup_count=30,
+)
+device = Detector(logger)
+server = create_grpc_server(ctrl_obj=device, logger=logger)
+port = server.add_insecure_port("127.0.0.1:50051")
+server.start()
+try:
+    logger.info(f"Listening on 127.0.0.1:{port}")
+    server.wait_for_termination()
+finally:
+    server.stop(grace=5).wait()
+```
+
+### 別の端末から呼び出す
+
+```python
+from grpc_frame import DeviceProxy, SyncGrpcClient, register_device_proxy
+from x_logger import XLogger
+
+register_device_proxy("Detector", sync_client_cls=SyncGrpcClient)
+logger = XLogger(log_level="info", logger_name="experiment")
+detector = DeviceProxy(
+    "Detector", "127.0.0.1", 50051, async_mode=False, logger=logger,
+)
+try:
+    logger.info("Starting scan")
+    result = detector.measure(3)
+    logger.info(f"Result = {result}")
+finally:
+    detector.close()
+```
+
+サーバーの `detector.log` に `Preparing 3 samples`、`Acquiring` が残り、
+クライアントにも両方が届きます。`Starting scan` と `Result = 3` はクライアントが
+独自に記録したものです。起動時の `Listening` はどの呼び出しにも属しません。
+
+同じサーバーに二つのクライアントを接続し、片方だけ `measure(4)` に変えると、
+それぞれに自分の準備件数だけが表示されます。片方の `DeviceProxy` 生成時に
+`forward_logs=False` を指定すると、その端末では機器の進捗表示が消えます。
+呼び出しの結果とサーバーの記録は変わりません。
+
+### 購読と操作をどう対応付けるか
+
+1. `DeviceProxy` が生成する `GrpcClient` は、`Describe` の応答メタデータ
+   `frame-logs=1` で対応を確認します。古いサーバーに通常のイベント購読があっても、
+   この情報がなければログは購読しません。`GrpcClient` を直接生成した場合は
+   `start_log_forwarding()` を明示的に呼びます。
+2. `Events/Subscribe` に `frame-log-id` を付けます。サーバーがロガーに購読用の
+   ハンドラーを登録し、`frame-logs=ready` を返してから操作に識別子を付けます。
+3. `Call` と `StreamCall` の実行時に、サーバーはその識別子を実行コンテキストに設定します。
+   一致する購読者のバッファに記録を渡し、送信は購読側のワーカーが行います。
+   同じ Proxy から並行して実行した操作は同じ宛先です。識別子は操作番号ではありません。
+4. 受信スレッドで記録を復元し、クライアントのロガーへ渡します。
+   転送済みの記録には `forwarded=True` が付き、再転送を防ぎます。
+   出力元のホストは `origin_host` に入ります。
+
+機器のメソッドが失敗しても、その失敗を記録していなければ、同内容のログが自動的に届く
+保証はありません。エラーの判定や復旧には機器 API の応答を使います。
 
 ## HTTP 操作のログだけを購読する
 
@@ -49,6 +138,30 @@ finally:
 購読を停止すると通信は閉じます。再開時は同じヘッダーを使い、過去のログは再送しません。
 サーバーの起動時など、宛先のないログはサーバー側に残ります。
 識別子には認証機能がありません。平文の通信は信頼できるネットワーク内で使います。
+
+### ese774_frame と UR の例
+
+`ese774_frame` v0.7.0 の HTTP クライアントには、購読を任意に組み込めます。
+上の例で手動設定したヘッダーや購読の寿命を、機器の登録時に一度指定できます。
+
+1. UR の `examples/run_server.py` で配信を併設する場合、起動側が
+   `LogServer.attach(server.app)` と `start()` を実行してから HTTP を開始します。
+   例の設定では HTTP は 8004 番、ログは 50054 番です。`UrCtrl` を生成・解放するのは
+   `FastApiServer` だけです。配信ポートの確保に失敗すると、この起動順では HTTP も開始しません。
+2. UR の機器登録で `log_client_factory` に渡す生成関数は、HTTP 接続先のホストと
+   設定の `GRPC_PORT` から `LogClient` を作ります。`ese774_frame` が
+   `LogClient.headers` を同期・非同期の HTTP 要求とプロパティ照会に適用します。
+   設定にポートがない場合や `LogClient` を読み込めない場合は HTTP 単独で動作します。
+3. 例えば `turn_on_motor()` が電源投入とブレーキ解除を順に必要とする場合、
+   `powerOn()` と `brakeRelease()` のログは各指令を出す直前の記録です。
+   制御側が状態遷移を確認してから HTTP で結果を返します。すでに運転可能なら、
+   どちらの指令も不要です。ログ件数から成功を判断することはできません。
+4. クライアント側で購読を開始できなくても HTTP 操作は続けられます。
+   `stop_log_forwarding()` は購読用チャネルを閉じ、再開時には同じ識別子を使います。
+   終了時は同期版で `client.close()`、非同期版で `await client.close()` を呼びます。
+
+この構成で gRPC が担当するのはログ配信だけです。`ese774_frame` 自体は配信方式を
+指定しません。[HTTP 側の登録方法と購読仕様](https://ohara-lab-su.github.io/ese774_frame/ja/tutorials/ese774_intro.html)
 
 ## 配信専用で使う場合
 
@@ -154,7 +267,18 @@ COM 専用スレッドには呼び出しのコンテキストを引き継ぎま�
 機器が独自に起動した別スレッドの記録、起動時の記録、他の Proxy の記録は対象外です。
 通信路と識別子は認証を提供しません。信頼できるネットワーク内で使ってください。
 
+## イベントとストリーミング
+
+ログ転送は `Events/Subscribe` を使いますが、一般のイベントトピックには流れません。
+`frame-log-id` の有無でサーバーが購読先を選びます。画像などのデータには、
+用途に応じて次の二つの経路を使えます。
+
+`GrpcClient.subscribe(topic=..., once=False, source="")` は `Events/Subscribe` により `EventBus` のイベントを受信します。サーバー側の制御クラスは `_set_event_bus(bus)` を実装すればバスを受け取れます。`image_server` の `ImageStreamGrpcService` はJPEG画像をトピックへ配信し、クライアント側で復号する例です。一方、`GrpcClient.stream_call(method_name, *args, **kwargs)` は、`stream_obj=...` を設定したサーバーの `Control/StreamCall` を使います。`stream_obj` は通常の `ctrl_obj` と異なり、`Describe` による動的バインドの対象ではありません。
+
+A&D readerの例では、`prepare_event_measurement()` が `stream_start`、`event_set_config`、`set_trigger_mode`、`event_arm` という複数のリモート操作をまとめ、`wait_event()` でイベントを待ちます。これらはA&D reader固有の便利メソッドであり、`grpc_frame` 本体のAPIではありません。
+
 ## 画像転送と購読枠
+
 
 `max_workers=10` では画像・イベント・ログの合計が最大 9 本、そのうちログは最大 5 本です。
 画像とログを各 1 本使う 5 台の Proxy には 11 ワーカー以上が必要です。
