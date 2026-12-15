@@ -32,14 +32,9 @@ It is intended for device control, experimental instruments, measurement servers
 
 ## Installation
 
-Run these commands in the Python environment that will run the server or client.
-
 ```sh
-python -m pip install --upgrade --no-binary=grpc-frame --no-cache-dir --verbose grpc-frame
-python -c "from grpc_frame.grpc_server import create_grpc_server"
+pip install grpc-frame
 ```
-
-Starting with v0.5.21, PyPI releases provide a source distribution (sdist). During installation, `pip` generates the Python modules from `ctrl.proto` and `events.proto` on the target computer. `--no-binary=grpc-frame` selects a source distribution for this package, and `--no-cache-dir` prevents reuse of a cached build. With `--verbose`, the log shows which files are processed, where they are written, and whether generation reports `OK` or `FAILED`. Add `--force-reinstall` to rebuild a version that is already installed.
 
 ---
 
@@ -256,9 +251,8 @@ Initialization performs the following operations:
 
 ### gRPC options
 
-`GrpcClient` accepts `grpc_options`. However, in the current implementation supplied for review, `SyncGrpcClient` and `AsyncGrpcClient` do **not** forward the received `grpc_options` argument to their base class. The following configuration is therefore effective **when using `GrpcClient` directly**.
-
-For large images or binary payloads, for example, gRPC message-size options can be specified:
+`GrpcClient`, `SyncGrpcClient` and `AsyncGrpcClient` pass `grpc_options` to the
+channel. For large images, set the message size limits as follows.
 
 ```python
 options = (
@@ -362,6 +356,24 @@ client = DeviceProxy(
 When no dedicated client class has been registered, the framework can fall back to the generic `SyncGrpcClient` or `AsyncGrpcClient`.
 
 `api_spec` and `object_name` are retained as metadata for compatibility and tooling. Runtime method discovery itself uses the `Describe` RPC.
+
+### Per-device log forwarding
+
+`DeviceProxy` receives live logs for its own operations on supported servers.
+Pass your experiment logger as `logger=` to record them alongside local steps.
+Forwarding is enabled with or without a logger. Set `forward_logs=False` to
+start without a subscription.
+
+```python
+client.stop_log_forwarding()
+# Image transfers, device operations and local logging continue.
+client.start_log_forwarding()
+```
+
+Only this proxy changes, even when several devices share one logger. Local
+and server applications retain their file and rotation settings. Older servers
+continue handling operations without a log subscription.
+[Concurrency and delivery](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/advanced.html)
 
 ---
 

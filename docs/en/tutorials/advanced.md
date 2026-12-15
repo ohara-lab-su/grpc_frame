@@ -8,6 +8,59 @@ The framework has two distinct streaming mechanisms. `GrpcClient.subscribe(topic
 
 The A&D reader sample uses `prepare_event_measurement()` to combine multiple remote calls (`stream_start`, `event_set_config`, `set_trigger_mode`, `event_arm`) and `wait_event()` to consume a single event. Those methods are application-specific conveniences, not `grpc_frame` APIs.
 
+## Log origin and storage
+
+Pass the application logger to the device class in both local and server
+applications. Create the output directory and pass the same logger to
+`create_grpc_server` for console output and daily rotation.
+
+```python
+from x_logger import XLogger
+
+logger = XLogger(
+    logger_name="detector",
+    log_mode="rotate",
+    log_name="/data/log/detector.log",
+    backup_count=30,
+)
+```
+
+The server uses the device's `_logger` when present and the server logger
+otherwise. It accepts a Python Logger or a wrapper exposing it via
+`get_logger()`. After checking `Describe` metadata, `DeviceProxy` opens a
+separate `Events/Subscribe` stream on the same channel as image transfers.
+The client logger stays local. Its handlers apply their output settings
+to records carrying the original timestamp, level and logger name.
+
+Forwarding covers the proxy's own `Call` and `StreamCall` execution context,
+including the frame's dedicated COM thread. Startup messages, independent
+device threads and other proxies fall outside this scope. Use a trusted
+network. Routing identifiers do not authenticate clients.
+
+## Image transfers and subscription limits
+
+With `max_workers=10`, up to nine image, event and log streams can run,
+including at most five log streams. Five proxies using one image stream and
+one log stream each require at least eleven workers. Allow additional room
+for concurrent calls. With two or more workers, streams can use all but one.
+Logs use at most half the total and leave one stream slot for other uses.
+One worker still permits a single stream. Two or fewer disable log forwarding.
+Excess streams return `RESOURCE_EXHAUSTED`. Long ordinary calls may still
+delay other calls.
+
+Set `forward_logs=False` to skip subscription. Both client types use
+synchronous forwarding controls. `start_log_forwarding()` returns `True`
+when active or successfully started and `False` when unsupported or full.
+Retry when capacity becomes available. `stop_log_forwarding()` cancels only
+the log stream. Restarting does not replay history. Device methods win name
+collisions. Use `GrpcClient.stop_log_forwarding(client)` and
+`GrpcClient.start_log_forwarding(client)` in that case.
+
+For live monitoring, each subscription queues up to 256 records and sends
+the first 16,384 characters of each message. Overflow drops the oldest
+entries and reports the count on the next delivery. Closing or stopping can
+discard pending records. Keep the full log on the server.
+
 ## Synchronous and asynchronous clients
 
 `SyncGrpcClient` is the synchronous interface. `AsyncGrpcClient` wraps dynamically discovered *synchronous* RPC calls using `loop.run_in_executor(None, ...)`; it is **not** a native `grpc.aio` implementation. Application methods that call asynchronous remote methods must `await` them. The A&D reader's async wrapper demonstrates this pattern.
@@ -26,7 +79,8 @@ Dynamic runtime binding does not automatically provide static type information. 
 
 ## Observed implementation limitations
 
-In the provided `grpc_client.py`, the `grpc_options` argument of `SyncGrpcClient` and `AsyncGrpcClient` is accepted but not forwarded to the base constructor. The underlying `GrpcClient` accepts the options. Avoid claiming large-message options work through the derived constructors until this is corrected in the framework. Likewise, method names matching existing client methods can shadow client APIs during dynamic binding; inspect `_method_table` and use deliberate post-initialization rebinding when necessary.
+Both client types pass `grpc_options` to the channel. Dynamically bound
+device methods take precedence when names collide.
 
 ## Discovery is not authorization
 

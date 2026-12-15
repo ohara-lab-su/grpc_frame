@@ -16,6 +16,10 @@ gRPC クライアント実装（動的メソッドバインド）
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Union, Tuple, Callable, Sequence
 import asyncio
+import json
+import logging
+import threading
+import uuid
 
 import grpc
 
@@ -100,14 +104,18 @@ class GrpcClient:
                 grpc.max_receive_message_length などを指定する。
         """
         if logger is None:
-            import logging
-
             log_level = log_level or "INFO"
             logging.basicConfig(level=log_level.upper())
             logger = logging.getLogger(__name__)
 
         self._logger: Optional[Any] = logger
         self._timeout_sec: Optional[float] = timeout_sec
+        self._log_lock = threading.Lock()
+        self._log_id = uuid.uuid4().hex
+        self._log_call = None
+        self._log_metadata = ()
+        self._log_supported = False
+        self._log_closed = False
 
         addr: str = f"{server_ip}:{server_port}"
 
@@ -208,10 +216,13 @@ class GrpcClient:
         self._logger.info("[Frame:GrpcClient] Describe request")
 
         # サーバーから公開メソッド一覧を取得
-        table = self._rpc_describe(
+        table, rpc = self._rpc_describe.with_call(
             ctrl_pb2.Empty(),
             timeout=self._timeout_sec,
         )
+
+        # 旧サーバーにも Subscribe があるので、対応表明がある場合だけ購読する。
+        self._log_supported = dict(rpc.initial_metadata()).get("frame-logs") == "1"
 
         # 各メソッドについて dispatcher を生成し self に動的追加
         for m in table.methods:
@@ -268,7 +279,7 @@ class GrpcClient:
             # 呼び出すfunction でこの表示の有無を変更する
             if not is_silent:
                 self._logger.info(
-                    f"[Frame:GrpcClient][{method_name}] call args={args} kwargs={kwargs}"
+                    f"[Frame:GrpcClient][{method_name}] call"
                 )
 
             # Python 引数を protobuf 送信用にシリアライズ
@@ -283,7 +294,11 @@ class GrpcClient:
             )
 
             # Call RPC を実行
-            resp = self._rpc_call(req, timeout=self._timeout_sec)
+            resp = self._rpc_call(
+                req,
+                timeout=self._timeout_sec,
+                metadata=self._log_metadata,
+            )
 
             ok: bool = bool(resp.ok)
             if ok:
@@ -322,7 +337,11 @@ class GrpcClient:
             kwargs=kwargs_bin,
         )
 
-        call = self._rpc_stream_call(req, timeout=self._timeout_sec)
+        call = self._rpc_stream_call(
+            req,
+            timeout=self._timeout_sec,
+            metadata=self._log_metadata,
+        )
         try:
             for resp in call:
                 if bool(resp.ok):
@@ -334,6 +353,75 @@ class GrpcClient:
             if callable(cancel):
                 cancel()
 
+    def start_log_forwarding(self) -> bool:
+        """この Proxy の操作ログだけを購読する。未対応・枠不足では False。"""
+        with self._log_lock:
+            if self._log_closed or not self._log_supported:
+                return False
+            if self._log_call is not None and self._log_call.is_active():
+                return True
+
+            # 初回の機器操作より前にサーバーの購読登録を確認する。
+            self._log_metadata = ()
+            metadata = (("frame-log-id", self._log_id),)
+            call = self._rpc_subscribe(
+                events_pb2.SubscribeRequest(),
+                metadata=metadata,
+            )
+            ready = threading.Event()
+            worker = threading.Thread(
+                target=GrpcClient._receive_logs,
+                args=(call, self._logger, ready),
+                daemon=True,
+            )
+            worker.start()
+            if not ready.wait(2.0) or not call.is_active():
+                call.cancel()
+                self._logger.warning("Server log forwarding unavailable")
+                return False
+            self._log_call = call
+            self._log_metadata = metadata
+            return True
+
+    @staticmethod
+    def _receive_logs(call, logger, ready):
+        """元の時刻と発生元を保持し、クライアント既存の出力先へ配送する。"""
+        try:
+            if dict(call.initial_metadata()).get("frame-logs") != "ready":
+                return
+            ready.set()
+            sink = logger
+            if hasattr(logger, "get_logger"):
+                sink = logger.get_logger()
+            for event in call:
+                data = json.loads(event.payload)
+                dropped = data.pop("dropped")
+                if dropped:
+                    logger.warning(f"Skipped {dropped} server log records")
+                data["forwarded"] = True
+                if isinstance(sink, logging.Logger):
+                    sink.handle(logging.makeLogRecord(data))
+                else:
+                    name = data["levelname"].lower()
+                    output = getattr(logger, name, logger.info)
+                    output(data["msg"])
+        except grpc.RpcError as exc:
+            if ready.is_set() and exc.code() != grpc.StatusCode.CANCELLED:
+                logger.warning(f"Server log stream ended: {exc.code()}")
+        except Exception as exc:
+            logger.warning(f"Server log forwarding failed: {exc}")
+        finally:
+            call.cancel()
+            ready.set()
+
+    def stop_log_forwarding(self) -> None:
+        """ログだけを停止し、画像転送と機器接続は維持する。"""
+        with self._log_lock:
+            self._log_metadata = ()
+            if self._log_call is not None:
+                self._log_call.cancel()
+                self._log_call = None
+
     def close(self) -> None:
         """
         gRPC Channel をクローズする。
@@ -341,6 +429,8 @@ class GrpcClient:
         クライアント終了時に呼び出されることを想定しており、
         通信リソースを明示的に解放する。
         """
+        self._log_closed = True
+        GrpcClient.stop_log_forwarding(self)
         self._logger.info("[Frame:GrpcClient] close channel")
         try:
             self._channel.close()
@@ -381,12 +471,14 @@ class GrpcClient:
         # server-side streaming を開始
         resp_iter = self._rpc_subscribe(req, timeout=None)
 
-        for ev in resp_iter:
-            # payload を復元して返す
-            payload = adapter.unpack_result(ev.payload)
-            yield payload
-            if once:
-                break
+        try:
+            for ev in resp_iter:
+                # payload を復元して返す
+                yield adapter.unpack_result(ev.payload)
+                if once:
+                    break
+        finally:
+            resp_iter.cancel()
 
 
 class SyncGrpcClient(GrpcClient):
@@ -405,6 +497,7 @@ class SyncGrpcClient(GrpcClient):
             timeout_sec=timeout_sec,
             logger=logger,
             log_level=log_level,
+            grpc_options=grpc_options,
         )
 
 
@@ -424,6 +517,7 @@ class AsyncGrpcClient(GrpcClient):
             timeout_sec=timeout_sec,
             logger=logger,
             log_level=log_level,
+            grpc_options=grpc_options,
         )
         self._wrap_async_methods()
 

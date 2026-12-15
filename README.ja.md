@@ -45,14 +45,9 @@ Python
 
 ## インストール
 
-サーバーやクライアントを実行する Python 環境で、次のコマンドを実行します。
-
 ```sh
-python -m pip install --upgrade --no-binary=grpc-frame --no-cache-dir --verbose grpc-frame
-python -c "from grpc_frame.grpc_server import create_grpc_server"
+pip install grpc-frame
 ```
-
-v0.5.21 以降、PyPI ではソース配布（sdist）を提供します。`pip` はインストール先の PC で `ctrl.proto` と `events.proto` から Python モジュールを生成します。`--no-binary=grpc-frame` はこのパッケージをソース配布から選び、`--no-cache-dir` は過去のビルド結果の再利用を防ぎます。`--verbose` を付けると、生成対象、出力先、`OK` または `FAILED` を確認できます。インストール済みの同じ版を再ビルドする場合は `--force-reinstall` も付けます。
 
 ------------------------------------------------------------------------
 
@@ -307,9 +302,9 @@ client.close()
 
 ### gRPC options
 
-`GrpcClient` は `grpc_options` を受け取れます。ただし、提示された現行実装では `SyncGrpcClient` / `AsyncGrpcClient` が受け取った `grpc_options` を基底クラスへ渡していません。下記の設定例は **`GrpcClient` を直接使用する場合**に有効です。大きな画像や binary data
-を転送する場合には、たとえば gRPC message size に関する option
-を指定できます。
+`GrpcClient`、`SyncGrpcClient`、`AsyncGrpcClient` は
+`grpc_options` をチャネルに渡します。大きな画像を受信するときは、
+例えばメッセージサイズの上限を次のように設定します。
 
 ``` python
 options = (
@@ -419,6 +414,23 @@ client = DeviceProxy(
 `api_spec` と `object_name` は互換性および tooling 用 metadata
 として保持されます。runtime の method discovery 自体は `Describe` RPC
 によって行われます。
+
+### 機器ごとのログ転送
+
+`DeviceProxy` は対応するサーバーから、自分が呼び出した操作のログを実行中に受け取ります。
+`logger=` には実験手順の記録に使うクライアント側のロガーを指定できます。
+省略しても転送は有効です。初めから購読しない場合は `forward_logs=False` を指定します。
+
+```python
+client.stop_log_forwarding()
+# 画像取得中も通常の機器操作とクライアント独自の記録は継続できます。
+client.start_log_forwarding()
+```
+
+複数の機器で同じロガーを共有しても、切り替わるのは指定した Proxy の購読だけです。
+直結とサーバーの保存先、ローテーションは各起動側で設定します。
+旧サーバーでは機器操作を維持し、ログを購読しません。
+[同時接続数と配信条件](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/advanced.html)
 
 ------------------------------------------------------------------------
 

@@ -38,6 +38,7 @@ gRPC Client から COM ctrl object までの流れ::
 
 from __future__ import annotations
 
+import contextvars
 import inspect
 import queue
 import threading
@@ -63,6 +64,7 @@ class _CallItem:
     args: Tuple[Any, ...]
     kwargs: Dict[str, Any]
     done_event: threading.Event
+    context: contextvars.Context
     box: Dict[str, Any]
 
 
@@ -282,10 +284,10 @@ class ComExecutionRunner:
                 raise RuntimeError("ctrl is not initialized")
 
             self._logger.info(
-                f"[ComExecutionRunner][{item.method_name}] call args={item.args} kwargs={item.kwargs}"
+                f"[ComExecutionRunner][{item.method_name}] call"
             )
             target = getattr(self._ctrl, item.method_name)
-            result = target(*item.args, **item.kwargs)
+            result = item.context.run(target, *item.args, **item.kwargs)
 
             item.box["ok"] = True
             item.box["result"] = result
@@ -384,6 +386,7 @@ class ComExecutionRunner:
                 args=args,
                 kwargs=kwargs,
                 done_event=done_event,
+                context=contextvars.copy_context(),
                 box=box,
             )
         )
