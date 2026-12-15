@@ -12,7 +12,7 @@ EventBus: 軽量な in-process イベント配信機構。
 
 from __future__ import annotations
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, Iterator, List, Optional
+from typing import Callable, Any, Deque, Dict, Iterator, List, Optional
 from collections import deque
 import threading
 import time
@@ -62,7 +62,7 @@ class _Subscriber:
             self._queue.append(item)
             self._cond.notify_all()
 
-    def pop_wait(self) -> Optional[EventItem]:
+    def pop_wait(self, cancel_event: Optional[threading.Event] = None) -> Optional[EventItem]:
         # イベントが来るまでブロックして待機
         with self._cond:
             while True:
@@ -71,7 +71,13 @@ class _Subscriber:
                 if len(self._queue) > 0:
                     item: EventItem = self._queue.popleft()
                     return item
-                self._cond.wait()
+                # gRPC は切断時に close で起床する。単独の Event は通知を持たない。
+                if cancel_event is None:
+                    self._cond.wait()
+                elif cancel_event.is_set():
+                    return None
+                else:
+                    self._cond.wait(timeout=0.25)
 
 
 class EventBus:
@@ -128,6 +134,7 @@ class EventBus:
         once: bool = False,
         source: str = "",
         cancel_event: Optional[threading.Event] = None,
+        on_cancel: Optional[Callable] = None,
     ) -> Iterator[EventItem]:
         """
         指定トピックを購読し、EventItem を generator で返す。
@@ -136,6 +143,7 @@ class EventBus:
             topic: 購読するトピック
             once: True の場合は1件受信したら終了
             source: 発生元フィルタ（未使用だが拡張用）
+            on_cancel: 購読終了時の待機解除を登録する関数。
             cancel_event: 外部から購読解除するための Event
 
         Yields:
@@ -153,13 +161,16 @@ class EventBus:
             self._subscribers.append(sub)
 
         try:
+            # 登録より先に切断された場合も待機を開始しない。
+            if on_cancel is not None and not on_cancel(sub.close):
+                return
             while True:
                 if cancel_event is not None:
                     if cancel_event.is_set():
                         break
 
                 # イベントを待機して取得
-                item = sub.pop_wait()
+                item = sub.pop_wait(cancel_event)
                 if item is None:
                     break
 
