@@ -48,6 +48,10 @@ gRPC Frame は、既存の Python 制御クラスをサーバーに置き、ク�
 pip install grpc-frame
 ```
 
+Python 3.7 以上が対象です。v0.6.4 では Python 3.7～3.11 で
+`grpcio 1.54.3` と `protobuf 4.21.12` の組み合わせを選べます。
+[依存版の指定と導入後の確認](https://ohara-lab-su.github.io/grpc_frame/ja/tutorials/grpc_intro.html)
+
 ------------------------------------------------------------------------
 
 ## 基本構成

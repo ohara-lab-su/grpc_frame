@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-from __future__ import annotations
-
 import ast
 import pathlib
 from dataclasses import dataclass
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Set
 
 
 @dataclass(frozen=True)
@@ -46,7 +44,8 @@ def _extract_method(
 
     params: List[_Param] = []
 
-    posonly = list(func.args.posonlyargs)
+    # Python 3.7 の AST には位置専用引数のフィールドがない。
+    posonly = list(getattr(func.args, "posonlyargs", ()))
     pos = list(func.args.args)
     defaults = list(func.args.defaults)
 
@@ -191,7 +190,7 @@ def generate_pyi(
     lines.append(f"class {class_name}:")
     lines.append(_fmt_method(ctor))
 
-    seen: set[str] = set()
+    seen: Set[str] = set()
     for m in methods:
         if m.name.startswith("_"):
             continue
@@ -227,7 +226,7 @@ def generate_client_pyi(
         raise RuntimeError(f"{client_class}.__init__ not found")
 
     merged: List[_Method] = []
-    seen: set[str] = set()
+    seen: Set[str] = set()
 
     # 1) クライアント固有
     for m in client_methods:

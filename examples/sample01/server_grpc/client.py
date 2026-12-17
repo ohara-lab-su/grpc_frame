@@ -1,5 +1,5 @@
 """Application-facing client: remote calls plus client-local behavior."""
-from __future__ import annotations
+
 from pathlib import Path
 from grpc_frame.grpc_client import SyncGrpcClient
 

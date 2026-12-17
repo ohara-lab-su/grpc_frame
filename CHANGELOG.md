@@ -9,6 +9,22 @@
 
 
 
+## v0.6.4
+
+### Reuse existing gRPC installations on Python 3.7–3.11
+
+- Source builds use `grpcio-tools==1.54.3`. The runtime requirements are
+  `grpcio>=1.54.3` and `protobuf>=4.21.12,<8`. These ranges replace the exact
+  pins on Python 3.7 and lower the minimum versions on Python 3.8–3.11.
+  Requirements on Python 3.12 and later are unchanged.
+- The package and examples now use traditional `typing` annotations. On
+  Python 3.7, the stub generator treats a missing `posonlyargs` field in the
+  syntax tree as an empty list of positional-only parameters. This prevents
+  an `AttributeError` when reading method signatures.
+
+See [Install and verify](docs/en/tutorials/grpc_intro.md) for instructions on
+selecting existing dependency versions and checking the environment.
+
 ## v0.6.3
 
 ### Document how to use operation log forwarding

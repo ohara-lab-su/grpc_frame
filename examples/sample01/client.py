@@ -1,5 +1,5 @@
 """Run this in a second terminal after starting the server."""
-from __future__ import annotations
+
 from server_grpc.client import SimpleClient
 
 HOST: str = "127.0.0.1"

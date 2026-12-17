@@ -13,7 +13,6 @@ gRPC クライアント実装（動的メソッドバインド）
 - Events/Subscribe によりイベントをストリーム受信
 """
 
-from __future__ import annotations
 from typing import Any, Dict, List, Optional, Union, Tuple, Callable, Sequence
 import asyncio
 import json
@@ -552,8 +551,8 @@ class AsyncGrpcClient(GrpcClient):
     async def _run_in_thread(
         self,
         raw_method: Callable[..., Any],
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
+        args: Tuple[Any, ...],
+        kwargs: Dict[str, Any],
     ) -> Any:
         def _call():
             return raw_method(*args, **kwargs)

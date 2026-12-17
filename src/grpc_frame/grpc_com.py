@@ -36,15 +36,13 @@ gRPC Client から COM ctrl object までの流れ::
 - create_com_grpc_server は既存 create_grpc_server と組み合わせるための薄い組み立て関数。
 """
 
-from __future__ import annotations
-
 import contextvars
 import inspect
 import queue
 import threading
 import traceback
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 
 def _format_exception(
@@ -97,7 +95,7 @@ class ComExecutionRunner:
         self._ctrl_factory: Callable[[], Any] = ctrl_factory
         self._after_create: Optional[Callable[[Any], None]] = after_create
 
-        self._queue: queue.Queue[Optional[_CallItem]] = queue.Queue()
+        self._queue: "queue.Queue[Optional[_CallItem]]" = queue.Queue()
         self._ready_event: threading.Event = threading.Event()
 
         self._ctrl: Optional[Any] = None
@@ -208,7 +206,7 @@ class ComExecutionRunner:
     ) -> Tuple[str, ...]:
         """ctrl の public callable 名を収集してソート返却する。"""
 
-        names: list[str] = []
+        names: List[str] = []
         for name in dir(ctrl):
             if name.startswith("_"):
                 continue

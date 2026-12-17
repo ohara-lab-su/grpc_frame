@@ -10,7 +10,6 @@ EventBus: 軽量な in-process イベント配信機構。
 - スレッド間での待機/通知に Condition を使用
 """
 
-from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Any, Deque, Dict, Iterator, List, Optional
 from collections import deque

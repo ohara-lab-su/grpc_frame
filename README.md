@@ -43,6 +43,10 @@ for control can also use gRPC solely for log delivery.
 pip install grpc-frame
 ```
 
+Requires Python 3.7 or later. On Python 3.7–3.11, v0.6.4 allows you to keep
+`grpcio 1.54.3` and `protobuf 4.21.12`.
+[Select dependency versions and verify the installation](https://ohara-lab-su.github.io/grpc_frame/en/tutorials/grpc_intro.html)
+
 ---
 
 ## Architecture
