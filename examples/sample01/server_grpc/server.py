@@ -1,5 +1,5 @@
 """Run the local control class over grpc_frame."""
-from __future__ import annotations
+
 import logging
 from grpc_frame.grpc_server import create_grpc_server
 from simple_ctrl import SimpleCtrl

@@ -1,7 +1,7 @@
 """Local control class. No gRPC dependencies."""
-from __future__ import annotations
+
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict
 
 
 class SimpleCtrl:
@@ -14,7 +14,7 @@ class SimpleCtrl:
     def get_value(self) -> float:
         return self._value
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> Dict[str, Any]:
         return {"value": self._value, "ready": True}
 
     def save_on_server(self, filename: str) -> str:

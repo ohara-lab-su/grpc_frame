@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-from __future__ import annotations
-
 import shutil
 import site
 import sys
 import sysconfig
 from pathlib import Path
+from typing import List
 
 DIST_INFO_PATTERNS = [
     "protobuf-*.dist-info",
@@ -31,7 +30,7 @@ GOOGLE_SUBDIRS = [
 ]
 
 
-def iter_site_packages() -> list[Path]:
+def iter_site_packages() -> List[Path]:
     paths = []
 
     try:

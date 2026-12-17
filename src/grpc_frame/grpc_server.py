@@ -13,8 +13,6 @@ gRPC サーバー実装（動的ディスパッチ + Event ストリーミング
 
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import socket

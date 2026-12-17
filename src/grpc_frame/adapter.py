@@ -18,7 +18,6 @@ kengo.nakada@mat.shimane-u.ac.jp
 kengo.nakada@gmail.com
 """
 
-from __future__ import annotations
 from typing import Any, Dict, List, Optional, Union, Tuple, Callable, Sequence
 
 import base64

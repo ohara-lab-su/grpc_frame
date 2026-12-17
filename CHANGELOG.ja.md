@@ -8,6 +8,20 @@
 [![Ohara Lab](https://img.shields.io/badge/Ohara%20Lab-Home-4B5563?logo=homeassistant&logoColor=white)](https://ohara-lab-su.github.io/)
 
 
+## v0.6.4
+
+### Python 3.7～3.11 で既存の gRPC 環境を使えるように変更
+
+- ソースからのビルドには `grpcio-tools==1.54.3` を使います。実行時の依存条件は
+  `grpcio>=1.54.3`、`protobuf>=4.21.12,<8` です。Python 3.7 では固定を解除し、
+  3.8～3.11 では下限を引き下げました。3.12 以降の条件は変わりません。
+- 本体とサンプルの型注釈を従来の `typing` 記法に揃えました。Python 3.7 では
+  型スタブ生成時に構文木の `posonlyargs` が存在しないため、位置専用引数を
+  空として扱い、引数の読み取り時に発生していた `AttributeError` を防ぎます。
+
+既存の依存版を指定する方法と更新後の確認手順は
+[インストールと確認](docs/ja/tutorials/grpc_intro.md) を参照してください。
+
 ## v0.6.3
 
 ### 操作ログ転送の使い方と適用範囲を整理
