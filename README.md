@@ -1,5 +1,7 @@
 # gRPC Frame
 
+<!-- modified by K.NAKADA (kengo.nakada@gmail.com,kengo.nakada@mat.shimane-u.ac.jp) -->
+
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://github.com/ohara-lab-su/grpc_frame/blob/main/README.md)
 [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://github.com/ohara-lab-su/grpc_frame/blob/main/README.ja.md)
 
@@ -14,7 +16,7 @@ Its core is a **transparent proxy**. The client discovers public methods
 through `Describe` and binds them dynamically. Adding an ordinary operation
 requires no separate protobuf message or RPC definition.
 
-**Since v0.6.0 the caller can also follow an operation while it runs.**
+The caller can follow an operation while it runs.
 During a measurement, the device's existing logs can show which preparation
 step has finished and what the instrument is waiting for. Systems using HTTP
 for control can also use gRPC solely for log delivery.

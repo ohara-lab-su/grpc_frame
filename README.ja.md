@@ -1,5 +1,7 @@
 # gRPC Frame
 
+<!-- modified by K.NAKADA (kengo.nakada@gmail.com,kengo.nakada@mat.shimane-u.ac.jp) -->
+
 [![en](https://img.shields.io/badge/lang-en-red.svg)](https://github.com/ohara-lab-su/grpc_frame/blob/main/README.md)
 [![ja](https://img.shields.io/badge/lang-ja-yellow.svg)](https://github.com/ohara-lab-su/grpc_frame/blob/main/README.ja.md)
 
@@ -15,7 +17,7 @@ gRPC Frame は、既存の Python 制御クラスをサーバーに置き、ク�
 `Describe` で取得し、クライアントに動的に結合します。通常の機器操作を追加するたびに
 個別の protobuf メッセージや RPC を定義する必要はありません。
 
-**v0.6 系では、呼び出した操作の途中経過も手元で確認できます。**
+呼び出した操作の途中経過も手元で確認できます。
 例えば測定の終了を待つ間に、装置の準備が進んでいるのか、どの処理で待っているのかを、
 制御クラスが出すログから読み取れます。機器制御を HTTP で行うシステムにも、
 このログ転送だけを組み合わせられます。
