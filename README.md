@@ -620,3 +620,5 @@ Repository: https://github.com/ohara-lab-su/grpc_frame/
 ## Author
 
 Kengo NAKADA
+
+Koji OHARA (ohara@mat.shimane-u.ac.jp)
