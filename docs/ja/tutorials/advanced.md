@@ -325,4 +325,4 @@ A&D readerの例では、`prepare_event_measurement()` が `stream_start`、`eve
 
 ## Describe と RPC 呼び出し許可の違い
 
-`dispatch_core.list_public_methods()` は `Describe` の表示対象を絞りますが、サーバー側の `Control/Call` は `getattr(ctrl_obj, request.method)` で直接メソッドを解決します。現行コードでは `Describe` に含まれない名前を拒否する検査がありません。`_` 接頭辞やプロパティ除外はアクセス制御ではなく、信頼できないクライアントからの呼び出しを防ぎません。サーバーを外部公開する場合はサーバー側の許可リストと認証などが別途必要です。
+`dispatch_core.list_public_methods()` は `Describe` の表示対象を絞りますが、サーバー側の `Control/Call` は `getattr(self._ctrl_obj, method_name)` で直接メソッドを解決します。サーバー側では `Describe` に含まれない名前を拒否する検査がありません。`_` 接頭辞やプロパティ除外はアクセス制御ではなく、信頼できないクライアントからの呼び出しを防ぎません。サーバーを外部公開する場合はサーバー側の許可リストと認証などが別途必要です。
